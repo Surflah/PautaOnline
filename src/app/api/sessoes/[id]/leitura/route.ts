@@ -9,25 +9,7 @@ import {
   VOZ_PADRAO,
 } from '@/services/ia-leitura.service';
 import { getSessionCamaraId, registrarAuditoria, verificarSessaoDaCamara } from '@/lib/auth';
-import { CamaraId, chaveConfigTenant } from '@/core/tenants';
-
-async function obterChavesIa(camaraId: CamaraId) {
-  const [geminiCfg, openaiCfg] = await Promise.all([
-    prisma.configuracao.findUnique({ where: { chave: chaveConfigTenant('gemini_key', camaraId) } }),
-    prisma.configuracao.findUnique({ where: { chave: chaveConfigTenant('openai_key', camaraId) } }),
-  ]);
-  const geminiKey = (
-    geminiCfg?.valor ||
-    (camaraId === 'itapoa' ? process.env.GEMINI_API_KEY : '') ||
-    ''
-  ).trim();
-  const openaiKey = (
-    openaiCfg?.valor ||
-    (camaraId === 'itapoa' ? process.env.OPENAI_API_KEY : '') ||
-    ''
-  ).trim();
-  return { geminiKey, openaiKey };
-}
+import { obterChavesIaDaCamara } from '@/lib/ia-keys';
 
 export async function GET(
   req: NextRequest,
@@ -103,7 +85,7 @@ export async function GET(
           },
         },
       }),
-      obterChavesIa(camaraId),
+      obterChavesIaDaCamara(camaraId),
     ]);
 
     if (!sessao) {
@@ -144,7 +126,7 @@ export async function POST(
     const body = await req.json();
     const acao = String(body.acao || '');
 
-    const { geminiKey, openaiKey } = await obterChavesIa(camaraId);
+    const { geminiKey, openaiKey } = await obterChavesIaDaCamara(camaraId);
 
     if (acao === 'revisar_ia') {
       const pautaId = Number(body.pautaId || 0);

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { ordenarVereadoresRegimental } from '@/core/regimento';
 import { getSessionCamaraId, registrarAuditoria } from '@/lib/auth';
 import { chaveConfigTenant } from '@/core/tenants';
+import { obterChavesIaDaCamara } from '@/lib/ia-keys';
 
 function mascararChave(chave: string): string {
   if (chave.length > 10) {
@@ -14,33 +15,23 @@ function mascararChave(chave: string): string {
 export async function GET() {
   try {
     const camaraId = await getSessionCamaraId();
-    const chaveOpenaiNome = chaveConfigTenant('openai_key', camaraId);
-    const chaveGeminiNome = chaveConfigTenant('gemini_key', camaraId);
 
-    const [vereadoresRaw, openaiCfg, geminiCfg] = await Promise.all([
+    const [vereadoresRaw, chaves] = await Promise.all([
       prisma.vereador.findMany({ where: { camaraId } }),
-      prisma.configuracao.findUnique({ where: { chave: chaveOpenaiNome } }),
-      prisma.configuracao.findUnique({ where: { chave: chaveGeminiNome } }),
+      obterChavesIaDaCamara(camaraId),
     ]);
 
     const vereadores = ordenarVereadoresRegimental(vereadoresRaw);
-    const chaveOpenai = (
-      openaiCfg?.valor ||
-      (camaraId === 'itapoa' ? process.env.OPENAI_API_KEY : '') ||
-      ''
-    ).trim();
-    const chaveGemini = (
-      geminiCfg?.valor ||
-      (camaraId === 'itapoa' ? process.env.GEMINI_API_KEY : '') ||
-      ''
-    ).trim();
+    const geminiMascarada = chaves.geminiCompartilhada
+      ? 'Compartilhada — Sistema'
+      : mascararChave(chaves.geminiKey);
 
     return NextResponse.json({
       vereadores,
-      openaiConfigurada: Boolean(chaveOpenai),
-      openaiMascarada: mascararChave(chaveOpenai),
-      geminiConfigurada: Boolean(chaveGemini),
-      geminiMascarada: mascararChave(chaveGemini),
+      openaiConfigurada: Boolean(chaves.openaiKey),
+      openaiMascarada: mascararChave(chaves.openaiKey),
+      geminiConfigurada: Boolean(chaves.geminiKey),
+      geminiMascarada,
     });
   } catch (err) {
     console.error('Erro ao listar vereadores:', err);
@@ -176,14 +167,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (acao === 'testar_gemini') {
-      const chaveNome = chaveConfigTenant('gemini_key', camaraId);
-      const cfg = await prisma.configuracao.findUnique({ where: { chave: chaveNome } });
-      const chave = String(
-        body.chave ||
-          cfg?.valor ||
-          (camaraId === 'itapoa' ? process.env.GEMINI_API_KEY : '') ||
-          ''
-      ).trim();
+      const chaves = await obterChavesIaDaCamara(camaraId);
+      const chave = String(body.chave || chaves.geminiKey || '').trim();
       if (!chave) {
         return NextResponse.json(
           { ok: false, error: 'Nenhuma chave do Google Gemini informada.' },

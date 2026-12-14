@@ -6,7 +6,7 @@ import {
   revisarDocumentoPdfComIA,
 } from '@/services/ia-leitura.service';
 import { getSessionCamaraId, registrarAuditoria, verificarSessaoDaCamara } from '@/lib/auth';
-import { chaveConfigTenant } from '@/core/tenants';
+import { obterChavesIaDaCamara } from '@/lib/ia-keys';
 
 export async function GET(
   _req: NextRequest,
@@ -17,7 +17,7 @@ export async function GET(
     const { id } = await context.params;
     const sessaoId = Number(id);
 
-    const [sessao, geminiCfg, openaiCfg] = await Promise.all([
+    const [sessao, chaves] = await Promise.all([
       prisma.sessao.findFirst({
         where: { id: sessaoId, camaraId },
         include: {
@@ -26,8 +26,7 @@ export async function GET(
           },
         },
       }),
-      prisma.configuracao.findUnique({ where: { chave: chaveConfigTenant('gemini_key', camaraId) } }),
-      prisma.configuracao.findUnique({ where: { chave: chaveConfigTenant('openai_key', camaraId) } }),
+      obterChavesIaDaCamara(camaraId),
     ]);
 
     if (!sessao) {
@@ -63,23 +62,12 @@ export async function GET(
       };
     });
 
-    const geminiKey = (
-      geminiCfg?.valor ||
-      (camaraId === 'itapoa' ? process.env.GEMINI_API_KEY : '') ||
-      ''
-    ).trim();
-    const openaiKey = (
-      openaiCfg?.valor ||
-      (camaraId === 'itapoa' ? process.env.OPENAI_API_KEY : '') ||
-      ''
-    ).trim();
-
     return NextResponse.json({
       sessao: { id: sessao.id, nome: sessao.nome },
       itens: itensMapeados,
       iaStatus: {
-        geminiAtivo: Boolean(geminiKey),
-        openaiAtivo: Boolean(openaiKey),
+        geminiAtivo: Boolean(chaves.geminiKey),
+        openaiAtivo: Boolean(chaves.openaiKey),
       },
     });
   } catch (err) {
@@ -104,10 +92,9 @@ export async function POST(
     const body = await req.json();
     const pautaId = Number(body.pautaId);
 
-    const [item, geminiCfg, openaiCfg] = await Promise.all([
+    const [item, chaves] = await Promise.all([
       prisma.pautaItem.findFirst({ where: { id: pautaId, sessaoId } }),
-      prisma.configuracao.findUnique({ where: { chave: chaveConfigTenant('gemini_key', camaraId) } }),
-      prisma.configuracao.findUnique({ where: { chave: chaveConfigTenant('openai_key', camaraId) } }),
+      obterChavesIaDaCamara(camaraId),
     ]);
 
     if (!item) {
@@ -119,22 +106,12 @@ export async function POST(
     }
 
     const paginasExtraidas = await extrairPaginasDoPdfLocal(item.pdfUrl);
-    const geminiKey = (
-      geminiCfg?.valor ||
-      (camaraId === 'itapoa' ? process.env.GEMINI_API_KEY : '') ||
-      ''
-    ).trim();
-    const openaiKey = (
-      openaiCfg?.valor ||
-      (camaraId === 'itapoa' ? process.env.OPENAI_API_KEY : '') ||
-      ''
-    ).trim();
 
     const { paginas: paginasRevisadas, provedorIa } = await revisarDocumentoPdfComIA({
       paginasAtuais: paginasExtraidas,
       pdfUrl: item.pdfUrl,
-      geminiKey,
-      openaiKey,
+      geminiKey: chaves.geminiKey,
+      openaiKey: chaves.openaiKey,
     });
 
     await prisma.pautaItem.update({

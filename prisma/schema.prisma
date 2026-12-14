@@ -13,8 +13,22 @@ model Configuracao {
   updatedAt DateTime @updatedAt
 }
 
+model Usuario {
+  id        Int      @id @default(autoincrement())
+  usuario   String   @unique
+  senhaHash String
+  camaraId  String   @default("itapoa")
+  role      String   @default("ADMIN")
+  ativo     Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([camaraId])
+}
+
 model Vereador {
   id           Int            @id @default(autoincrement())
+  camaraId     String         @default("itapoa")
   nome         String
   tratamento   String         @default("Vereador") // "Vereador" | "Vereadora"
   isPresidente Boolean        @default(false)
@@ -24,10 +38,13 @@ model Vereador {
   presencas    Presenca[]
   votos        Voto[]
   palavraLivre PalavraLivre[]
+
+  @@index([camaraId])
 }
 
 model Sessao {
   id                Int            @id @default(autoincrement())
+  camaraId          String         @default("itapoa")
   nome              String
   tipo              String         @default("Ordinária")
   saplSessaoId      Int?
@@ -42,6 +59,8 @@ model Sessao {
   presencas         Presenca[]
   votos             Voto[]
   palavraLivre      PalavraLivre[]
+
+  @@index([camaraId])
 }
 
 model PautaItem {
@@ -112,6 +131,7 @@ model PalavraLivre {
 
 model AuditLog {
   id         Int      @id @default(autoincrement())
+  camaraId   String   @default("itapoa")
   usuario    String
   acao       String
   entidade   String
@@ -119,4 +139,6 @@ model AuditLog {
   detalhes   String?
   ip         String?
   createdAt  DateTime @default(now())
+
+  @@index([camaraId])
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { registrarAuditoria } from '@/lib/auth';
+import { getSessionCamaraId, registrarAuditoria, verificarSessaoDaCamara } from '@/lib/auth';
+import { getTenantBranding } from '@/core/tenants';
 import { buscarOrdemDoDiaSapl, baixarEMesclarPdfsUrls } from '@/services/sapl.service';
 import fs from 'fs/promises';
 import path from 'path';
@@ -10,12 +11,13 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const camaraId = await getSessionCamaraId();
     const { id } = await context.params;
     const sessaoId = Number(id);
 
     const [sessao, outrasSessoes] = await Promise.all([
-      prisma.sessao.findUnique({
-        where: { id: sessaoId },
+      prisma.sessao.findFirst({
+        where: { id: sessaoId, camaraId },
         include: {
           itens: {
             orderBy: { numero: 'asc' },
@@ -26,7 +28,7 @@ export async function GET(
         },
       }),
       prisma.sessao.findMany({
-        where: { id: { not: sessaoId } },
+        where: { camaraId, id: { not: sessaoId } },
         orderBy: { id: 'desc' },
         select: {
           id: true,
@@ -40,7 +42,11 @@ export async function GET(
       return NextResponse.json({ error: 'Sessão não encontrada.' }, { status: 404 });
     }
 
-    return NextResponse.json({ sessao, outrasSessoes });
+    return NextResponse.json({
+      sessao,
+      outrasSessoes,
+      branding: getTenantBranding(camaraId),
+    });
   } catch (err) {
     console.error('Erro em GET /api/sessoes/[id]/pauta:', err);
     return NextResponse.json({ error: 'Erro ao carregar pauta.' }, { status: 500 });
@@ -59,8 +65,14 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const camaraId = await getSessionCamaraId();
     const { id } = await context.params;
     const sessaoId = Number(id);
+    const sessao = await verificarSessaoDaCamara(sessaoId, camaraId);
+    if (!sessao) {
+      return NextResponse.json({ error: 'Sessão não encontrada.' }, { status: 404 });
+    }
+
     const contentType = req.headers.get('content-type') || '';
 
     // 1. Upload/Cadastro/Edição de Item via FormData (suporta anexo PDF)
@@ -79,6 +91,15 @@ export async function POST(
 
       if (!titulo) {
         return NextResponse.json({ error: 'O título do item é obrigatório.' }, { status: 400 });
+      }
+
+      if (itemId) {
+        const pertence = await prisma.pautaItem.findFirst({
+          where: { id: itemId, sessaoId },
+        });
+        if (!pertence) {
+          return NextResponse.json({ error: 'Item não encontrado nesta sessão.' }, { status: 404 });
+        }
       }
 
       let novoPdfUrl: string | undefined = undefined;
@@ -112,6 +133,7 @@ export async function POST(
         });
         await tocarPautaSessao(sessaoId);
         await registrarAuditoria({
+          camaraId,
           acao: 'EDITAR_ITEM_PAUTA',
           entidade: 'PautaItem',
           entidadeId: itemId,
@@ -134,6 +156,7 @@ export async function POST(
         });
         await tocarPautaSessao(sessaoId);
         await registrarAuditoria({
+          camaraId,
           acao: 'CRIAR_ITEM_PAUTA',
           entidade: 'PautaItem',
           entidadeId: criado.id,
@@ -149,8 +172,15 @@ export async function POST(
 
     if (acao === 'reordenar') {
       const idsOrdenados: number[] = Array.isArray(body.ids) ? body.ids.map(Number) : [];
+      const itensValidos = await prisma.pautaItem.findMany({
+        where: { sessaoId, id: { in: idsOrdenados } },
+        select: { id: true },
+      });
+      const setValidos = new Set(itensValidos.map((i) => i.id));
+      const idsSeguros = idsOrdenados.filter((itemId) => setValidos.has(itemId));
+
       await prisma.$transaction(
-        idsOrdenados.map((itemId, idx) =>
+        idsSeguros.map((itemId, idx) =>
           prisma.pautaItem.update({
             where: { id: itemId },
             data: { numero: idx + 1 },
@@ -159,18 +189,22 @@ export async function POST(
       );
       await tocarPautaSessao(sessaoId);
       await registrarAuditoria({
+        camaraId,
         acao: 'REORDENAR_PAUTA',
         entidade: 'Sessao',
         entidadeId: sessaoId,
-        detalhes: `${idsOrdenados.length} itens reordenados`,
+        detalhes: `${idsSeguros.length} itens reordenados`,
       });
       return NextResponse.json({ ok: true });
     }
 
     if (acao === 'excluir_item') {
       const itemId = Number(body.itemId);
+      const item = await prisma.pautaItem.findFirst({ where: { id: itemId, sessaoId } });
+      if (!item) {
+        return NextResponse.json({ error: 'Item não encontrado.' }, { status: 404 });
+      }
       await prisma.pautaItem.delete({ where: { id: itemId } });
-      // Re-sequencia números
       const restantes = await prisma.pautaItem.findMany({
         where: { sessaoId },
         orderBy: { numero: 'asc' },
@@ -185,6 +219,7 @@ export async function POST(
       );
       await tocarPautaSessao(sessaoId);
       await registrarAuditoria({
+        camaraId,
         acao: 'EXCLUIR_ITEM_PAUTA',
         entidade: 'PautaItem',
         entidadeId: itemId,
@@ -198,6 +233,7 @@ export async function POST(
         prisma.presenca.deleteMany({ where: { sessaoId } }),
       ]);
       await registrarAuditoria({
+        camaraId,
         acao: 'ZERAR_VOTACOES_SESSAO',
         entidade: 'Sessao',
         entidadeId: sessaoId,
@@ -214,7 +250,10 @@ export async function POST(
       }
 
       const itensOrigem = await prisma.pautaItem.findMany({
-        where: { id: { in: pautaIds } },
+        where: {
+          id: { in: pautaIds },
+          sessao: { camaraId },
+        },
         orderBy: { numero: 'asc' },
       });
 
@@ -243,6 +282,7 @@ export async function POST(
 
       await tocarPautaSessao(sessaoId);
       await registrarAuditoria({
+        camaraId,
         acao: 'IMPORTAR_ITENS_SESSAO_LOCAL',
         entidade: 'Sessao',
         entidadeId: sessaoId,
@@ -252,6 +292,13 @@ export async function POST(
     }
 
     if (acao === 'importar_sapl') {
+      if (!getTenantBranding(camaraId).temSapl) {
+        return NextResponse.json(
+          { error: 'Integração SAPL não habilitada para este acesso.' },
+          { status: 403 }
+        );
+      }
+
       const saplSessaoId = Number(body.saplSessaoId);
       const materiaIds: number[] = Array.isArray(body.materiaIds)
         ? body.materiaIds.map(Number)
@@ -345,6 +392,7 @@ export async function POST(
 
       await tocarPautaSessao(sessaoId);
       await registrarAuditoria({
+        camaraId,
         acao: 'IMPORTAR_ORDEM_DIA_SAPL',
         entidade: 'Sessao',
         entidadeId: sessaoId,

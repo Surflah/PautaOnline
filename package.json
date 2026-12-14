@@ -10,7 +10,8 @@
     "lint": "next lint",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
-    "admin:senha": "tsx scripts/set-admin-password.ts"
+    "admin:senha": "tsx scripts/set-admin-password.ts",
+    "tenant:usuario": "tsx scripts/set-tenant-user.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.4.1",

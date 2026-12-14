@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { NavbarInstitucional } from '@/components/NavbarInstitucional';
+import { useTenantBranding } from '@/hooks/useTenantBranding';
 import {
   FileSpreadsheet,
   PlusCircle,
@@ -28,6 +29,7 @@ interface SessaoItem {
 
 export default function SessoesPage() {
   const router = useRouter();
+  const branding = useTenantBranding();
   const [sessoes, setSessoes] = useState<SessaoItem[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [nomeManual, setNomeManual] = useState('');
@@ -100,18 +102,21 @@ export default function SessoesPage() {
               <span>Sessões Legislativas & Ordem do Dia</span>
             </h1>
             <p className="text-sm text-slate-600 mt-1">
-              Selecione uma sessão existente para gerenciar sua pauta ou crie uma nova
-              sessão manualmente ou integrada ao SAPL.
+              {branding.temSapl
+                ? 'Selecione uma sessão existente para gerenciar sua pauta ou crie uma nova sessão manualmente ou integrada ao SAPL.'
+                : 'Selecione uma sessão existente para gerenciar sua pauta ou crie uma nova sessão plenária abaixo.'}
             </p>
           </div>
 
-          <Link
-            href="/sessoes/montar-sapl"
-            className="inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-700 hover:from-indigo-700 hover:to-violet-800 text-white font-bold text-sm shadow-lg shadow-indigo-600/20 transition-all"
-          >
-            <Sparkles className="w-5 h-5" />
-            <span>Montar Pauta Completa do SAPL</span>
-          </Link>
+          {branding.temSapl && (
+            <Link
+              href="/sessoes/montar-sapl"
+              className="inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-700 hover:from-indigo-700 hover:to-violet-800 text-white font-bold text-sm shadow-lg shadow-indigo-600/20 transition-all"
+            >
+              <Sparkles className="w-5 h-5" />
+              <span>Montar Pauta Completa do SAPL</span>
+            </Link>
+          )}
         </div>
 
         {/* Criação Manual de Sessão */}
@@ -221,8 +226,9 @@ export default function SessoesPage() {
                 ) : sessoes.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-10 text-center text-slate-500">
-                      Nenhuma sessão cadastrada. Crie uma sessão acima ou monte a pauta
-                      pelo SAPL.
+                      {branding.temSapl
+                        ? 'Nenhuma sessão cadastrada. Crie uma sessão acima ou monte a pauta pelo SAPL.'
+                        : 'Nenhuma sessão cadastrada ainda. Crie sua primeira sessão acima para montar a pauta.'}
                     </td>
                   </tr>
                 ) : (

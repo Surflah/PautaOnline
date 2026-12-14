@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { getSessionCamaraId } from '@/lib/auth';
 import crypto from 'crypto';
 
 export async function GET(
@@ -7,13 +8,14 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const camaraId = await getSessionCamaraId();
     const { id } = await context.params;
     const sessaoId = Number(id);
     const { searchParams } = new URL(req.url);
     const itemAtualIdParam = Number(searchParams.get('itemAtualId') || 0);
 
-    const sessao = await prisma.sessao.findUnique({
-      where: { id: sessaoId },
+    const sessao = await prisma.sessao.findFirst({
+      where: { id: sessaoId, camaraId },
       include: {
         itens: {
           orderBy: { numero: 'asc' },

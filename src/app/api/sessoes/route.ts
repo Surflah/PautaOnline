@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { registrarAuditoria } from '@/lib/auth';
+import { getSessionCamaraId, registrarAuditoria } from '@/lib/auth';
 
 export async function GET() {
   try {
+    const camaraId = await getSessionCamaraId();
     const sessoes = await prisma.sessao.findMany({
+      where: { camaraId },
       orderBy: { id: 'desc' },
       include: {
         _count: {
@@ -21,6 +23,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const camaraId = await getSessionCamaraId();
     const body = await req.json();
     const acao = String(body.acao || 'criar');
 
@@ -32,10 +35,11 @@ export async function POST(req: NextRequest) {
       }
 
       const nova = await prisma.sessao.create({
-        data: { nome, tipo },
+        data: { camaraId, nome, tipo },
       });
 
       await registrarAuditoria({
+        camaraId,
         acao: 'CRIAR_SESSAO_MANUAL',
         entidade: 'Sessao',
         entidadeId: nova.id,
@@ -47,8 +51,13 @@ export async function POST(req: NextRequest) {
 
     if (acao === 'excluir') {
       const id = Number(body.id);
+      const sessao = await prisma.sessao.findFirst({ where: { id, camaraId } });
+      if (!sessao) {
+        return NextResponse.json({ error: 'Sessão não encontrada.' }, { status: 404 });
+      }
       await prisma.sessao.delete({ where: { id } });
       await registrarAuditoria({
+        camaraId,
         acao: 'EXCLUIR_SESSAO',
         entidade: 'Sessao',
         entidadeId: id,

@@ -1,6 +1,8 @@
 import React from 'react';
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
+import { getSessionCamaraId } from '@/lib/auth';
+import { chaveConfigTenant, getTenantBranding } from '@/core/tenants';
 import { NavbarInstitucional } from '@/components/NavbarInstitucional';
 import {
   FileSpreadsheet,
@@ -14,18 +16,25 @@ import {
   BookOpenCheck,
   ShieldCheck,
   Volume2,
+  PlusCircle,
 } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
 export default async function DashboardPage() {
+  const camaraId = await getSessionCamaraId();
+  const branding = getTenantBranding(camaraId);
+
   const [totalSessoes, totalVereadores, vereadorPresidente, openaiCfg, ultimasSessoes] =
     await Promise.all([
-      prisma.sessao.count(),
-      prisma.vereador.count({ where: { isLicenciado: false } }),
-      prisma.vereador.findFirst({ where: { isPresidente: true } }),
-      prisma.configuracao.findUnique({ where: { chave: 'openai_key' } }),
+      prisma.sessao.count({ where: { camaraId } }),
+      prisma.vereador.count({ where: { camaraId, isLicenciado: false } }),
+      prisma.vereador.findFirst({ where: { camaraId, isPresidente: true } }),
+      prisma.configuracao.findUnique({
+        where: { chave: chaveConfigTenant('openai_key', camaraId) },
+      }),
       prisma.sessao.findMany({
+        where: { camaraId },
         orderBy: { id: 'desc' },
         take: 5,
         include: {
@@ -39,12 +48,14 @@ export default async function DashboardPage() {
   const modulosPrincipais = [
     {
       titulo: 'Gerenciar Sessões & Pauta',
-      descricao:
-        'Cadastre sessões, monte a pauta completa integrada ao SAPL, importe matérias, anexe PDFs e organize a ordem regimental.',
+      descricao: branding.temSapl
+        ? 'Cadastre sessões, monte a pauta completa integrada ao SAPL, importe matérias, anexe PDFs e organize a ordem regimental.'
+        : 'Cadastre sessões plenárias, inclua itens do rito e proposições, anexe PDFs e organize a ordem regimental da pauta.',
       href: '/sessoes',
       icone: FileSpreadsheet,
       cor: 'from-blue-600 to-blue-700',
       badge: `${totalSessoes} sessões`,
+      visivel: true,
     },
     {
       titulo: 'Montar Pauta do SAPL (Rito + Ordem do Dia)',
@@ -54,6 +65,7 @@ export default async function DashboardPage() {
       icone: Sparkles,
       cor: 'from-indigo-600 to-violet-700',
       badge: 'Integração SAPL',
+      visivel: branding.temSapl,
     },
     {
       titulo: 'Iniciar Deliberação em Plenário',
@@ -63,6 +75,7 @@ export default async function DashboardPage() {
       icone: CheckCircle2,
       cor: 'from-emerald-600 to-teal-700',
       badge: 'Plenário Ao Vivo',
+      visivel: true,
     },
     {
       titulo: 'Espaço Regimental (Palavra Livre)',
@@ -72,30 +85,33 @@ export default async function DashboardPage() {
       icone: Mic2,
       cor: 'from-amber-500 to-orange-600',
       badge: 'Sorteio & Fila',
+      visivel: true,
     },
     {
       titulo: 'Cadastro de Vereadores & Chave IA',
       descricao:
-        'Gerencie os parlamentares ativos, defina o Presidente da Mesa, controle licenças e configure a chave OpenAI (GPT + TTS).',
+        'Gerencie os parlamentares ativos, defina o Presidente da Mesa, controle licenças e configure a chave de IA (Gemini / OpenAI).',
       href: '/vereadores',
       icone: Users,
       cor: 'from-slate-700 to-slate-900',
       badge: `${totalVereadores} ativos`,
+      visivel: true,
     },
     {
       titulo: 'Painel Pro de Leitura & Teleprompter IA',
       descricao:
-        'Leitor automatizado de proposições e PDFs com vozes gratuitas (Google/Nativas) e OpenAI, rolagem automática linha a linha e sincronia com Telão OBS.',
+        'Leitor automatizado de proposições e PDFs com vozes neurais (Google/Nativas) e OpenAI, rolagem automática linha a linha e sincronia com Telão OBS.',
       href: ultimasSessoes[0] ? `/sessoes/${ultimasSessoes[0].id}/leitura` : '/sessoes',
       icone: Volume2,
       cor: 'from-purple-600 to-fuchsia-700',
       badge: 'Leitor IA & Auto-Scroll',
+      visivel: true,
     },
-  ];
+  ].filter((m) => m.visivel);
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
-      <NavbarInstitucional />
+      <NavbarInstitucional initialCamaraId={camaraId} />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
         {/* Banner Institucional */}
@@ -104,15 +120,15 @@ export default async function DashboardPage() {
             <div className="space-y-2 max-w-2xl">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-bold uppercase tracking-wider text-blue-200">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span>Sistema Legislativo Oficial — Câmara Municipal de Itapoá</span>
+                <span>Sistema Legislativo Oficial — {branding.nomeCamara}</span>
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
                 Gestão de Pautas, Deliberação e Leitura Automatizada
               </h1>
               <p className="text-sm sm:text-base text-slate-200 leading-relaxed">
-                Plataforma integrada ao SAPL para preparação do rito legislativo, controle
-                de quórum e votação em plenário, leitura por Inteligência Artificial e
-                transmissão oficial.
+                {branding.temSapl
+                  ? 'Plataforma integrada ao SAPL para preparação do rito legislativo, controle de quórum e votação em plenário, leitura por Inteligência Artificial e transmissão oficial.'
+                  : 'Plataforma institucional para preparação do rito legislativo, controle de quórum e votação em plenário, leitura por Inteligência Artificial e transmissão oficial.'}
               </p>
             </div>
 
@@ -158,7 +174,7 @@ export default async function DashboardPage() {
               const Icon = mod.icone;
               return (
                 <Link
-                  key={mod.href}
+                  key={mod.href + mod.titulo}
                   href={mod.href}
                   className="group bg-white rounded-2xl border border-slate-200/90 p-6 shadow-sm hover:shadow-xl hover:border-blue-400 transition-all flex flex-col justify-between gap-5"
                 >
@@ -203,13 +219,23 @@ export default async function DashboardPage() {
               </h2>
             </div>
             <div className="flex items-center gap-2">
-              <Link
-                href="/sessoes/montar-sapl"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm transition-all"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>Montar Pauta do SAPL</span>
-              </Link>
+              {branding.temSapl ? (
+                <Link
+                  href="/sessoes/montar-sapl"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm transition-all"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>Montar Pauta do SAPL</span>
+                </Link>
+              ) : (
+                <Link
+                  href="/sessoes"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow-sm transition-all"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>Nova Sessão</span>
+                </Link>
+              )}
               <Link
                 href="/sessoes"
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-bold transition-all"
@@ -227,17 +253,28 @@ export default async function DashboardPage() {
                 Nenhuma sessão cadastrada ainda
               </p>
               <p className="text-sm text-slate-500 max-w-md mx-auto">
-                Crie uma sessão manualmente ou importe diretamente uma sessão plenária do
-                SAPL da Câmara Municipal de Itapoá.
+                {branding.temSapl
+                  ? `Crie uma sessão manualmente ou importe diretamente uma sessão plenária do SAPL da ${branding.nomeCamara}.`
+                  : `Cadastre os vereadores em "Vereadores & IA" e crie sua primeira sessão plenária da ${branding.nomeCamara}.`}
               </p>
               <div className="pt-2 flex justify-center gap-3">
-                <Link
-                  href="/sessoes/montar-sapl"
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-md transition-all"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  <span>Montar Primeira Sessão do SAPL</span>
-                </Link>
+                {branding.temSapl ? (
+                  <Link
+                    href="/sessoes/montar-sapl"
+                    className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-md transition-all"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>Montar Primeira Sessão do SAPL</span>
+                  </Link>
+                ) : (
+                  <Link
+                    href="/sessoes"
+                    className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-md transition-all"
+                  >
+                    <PlusCircle className="w-4 h-4" />
+                    <span>Criar Primeira Sessão</span>
+                  </Link>
+                )}
               </div>
             </div>
           ) : (

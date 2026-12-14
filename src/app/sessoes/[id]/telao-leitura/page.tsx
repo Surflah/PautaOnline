@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Script from 'next/script';
 import { Volume2 } from 'lucide-react';
+import { getTenantBranding, TenantBranding } from '@/core/tenants';
 
 interface EstadoSyncLeitura {
   pautaId: number;
@@ -52,6 +53,7 @@ export default function TelaoLeituraObsPage() {
 
   const [pdfjsPronto, setPdfjsPronto] = useState(false);
   const [estado, setEstado] = useState<EstadoSyncLeitura | null>(null);
+  const [branding, setBranding] = useState<TenantBranding>(() => getTenantBranding('itapoa'));
   const [mostrarGc, setMostrarGc] = useState(false);
   const [precisaDesbloquearAudio, setPrecisaDesbloquearAudio] = useState(false);
 
@@ -260,6 +262,9 @@ export default function TelaoLeituraObsPage() {
         });
         if (!res.ok || !ativo) return;
         const data = await res.json();
+        if (data.branding) {
+          setBranding(data.branding);
+        }
         if (data.estado) {
           setEstado(data.estado);
           setMostrarGc(Boolean(data.estado.titulo));
@@ -394,13 +399,13 @@ export default function TelaoLeituraObsPage() {
         </button>
       )}
 
-      {/* GC Flutuante Institucional (Câmara Municipal de Itapoá) */}
+      {/* GC Flutuante Institucional */}
       {mostrarGc && estado && (
         <div className="fixed top-8 left-8 z-40 max-w-3xl bg-white/95 backdrop-blur-md border-l-10 border-[#0A2540] rounded-2xl shadow-2xl px-6 py-4 flex items-center gap-4 animate-in fade-in slide-in-from-left-8 duration-500">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/logo.png"
-            alt="Brasão Câmara de Itapoá"
+            src={branding.brasaoUrl}
+            alt={`Brasão ${branding.nomeCamara}`}
             className="w-12 h-12 object-contain shrink-0"
           />
           <div className="min-w-0">
@@ -433,14 +438,27 @@ export default function TelaoLeituraObsPage() {
       >
         {!estado?.pdfUrl ? (
           <div className="my-20 mx-auto text-center space-y-4 bg-slate-900/80 border border-white/10 rounded-3xl p-10 text-white shadow-2xl max-w-lg">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/logo.png"
-              alt="Brasão Câmara Municipal de Itapoá"
-              className="w-20 h-20 mx-auto object-contain"
-            />
+            {branding.camaraId === 'quatro-marcos' ? (
+              <div className="max-w-[270px] mx-auto bg-white rounded-2xl px-4 py-3 shadow-md">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={branding.logoHorizontalUrl}
+                  alt={`Logo ${branding.nomeCamara}`}
+                  className="w-full h-auto max-h-20 object-contain"
+                />
+              </div>
+            ) : (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={branding.brasaoUrl}
+                  alt={`Brasão ${branding.nomeCamara}`}
+                  className="w-20 h-20 mx-auto object-contain"
+                />
+              </>
+            )}
             <h2 className="text-2xl font-extrabold tracking-tight">
-              Telão de Leitura — Plenário
+              Telão de Leitura — {branding.nomeCamara}
             </h2>
             <p className="text-sm text-slate-300 font-medium">
               {estado?.titulo

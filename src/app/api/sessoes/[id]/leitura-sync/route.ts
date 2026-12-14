@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { getSessionCamaraId, verificarSessaoDaCamara } from '@/lib/auth';
+import { getTenantBranding } from '@/core/tenants';
 
 export async function GET(
   _req: NextRequest,
@@ -14,6 +16,7 @@ export async function GET(
       select: {
         id: true,
         nome: true,
+        camaraId: true,
         leituraEstadoJson: true,
       },
     });
@@ -34,6 +37,7 @@ export async function GET(
     return NextResponse.json({
       sessaoId: sessao.id,
       sessaoNome: sessao.nome,
+      branding: getTenantBranding(sessao.camaraId),
       estado,
       serverTime: Date.now(),
     });
@@ -48,8 +52,14 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const camaraId = await getSessionCamaraId();
     const { id } = await context.params;
     const sessaoId = Number(id);
+    const sessao = await verificarSessaoDaCamara(sessaoId, camaraId);
+    if (!sessao) {
+      return NextResponse.json({ error: 'Sessão não encontrada' }, { status: 404 });
+    }
+
     const body = await req.json();
 
     const payload = {

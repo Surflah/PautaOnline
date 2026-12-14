@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { Plus_Jakarta_Sans } from 'next/font/google';
+import { getSessionCamaraId } from '@/lib/auth';
+import { getTenantBranding } from '@/core/tenants';
 import './globals.css';
 
 const jakarta = Plus_Jakarta_Sans({
@@ -8,16 +10,20 @@ const jakarta = Plus_Jakarta_Sans({
   display: 'swap',
 });
 
-export const metadata: Metadata = {
-  title: 'PautaOnline — Câmara Municipal de Itapoá',
-  description:
-    'Sistema Institucional de Gestão de Pautas, Deliberação em Plenário e Leitura Automatizada com IA — Câmara Municipal de Itapoá-SC',
-  manifest: '/manifest.json',
-  icons: {
-    icon: '/logo.png',
-    apple: '/logo.png',
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const camaraId = await getSessionCamaraId();
+  const branding = getTenantBranding(camaraId);
+
+  return {
+    title: `PautaOnline — ${branding.nomeCamara}`,
+    description: `Sistema Institucional de Gestão de Pautas, Deliberação em Plenário e Leitura Automatizada com IA — ${branding.nomeCamara}`,
+    manifest: '/manifest.json',
+    icons: {
+      icon: branding.brasaoUrl,
+      apple: branding.brasaoUrl,
+    },
+  };
+}
 
 export const viewport: Viewport = {
   themeColor: '#0A2540',

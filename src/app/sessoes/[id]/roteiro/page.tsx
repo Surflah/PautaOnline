@@ -4,6 +4,8 @@ import React, { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { NavbarInstitucional } from '@/components/NavbarInstitucional';
+import { useTenantBranding } from '@/hooks/useTenantBranding';
+import { TenantBranding } from '@/core/tenants';
 import { Printer, ArrowLeft } from 'lucide-react';
 
 interface PautaItemRoteiro {
@@ -27,6 +29,9 @@ interface SessaoRoteiro {
 export default function RoteiroImprimirPage() {
   const params = useParams();
   const sessaoId = String(params.id || '');
+  const cookieBranding = useTenantBranding();
+  const [apiBranding, setApiBranding] = useState<TenantBranding | null>(null);
+  const branding = apiBranding || cookieBranding;
   const [sessao, setSessao] = useState<SessaoRoteiro | null>(null);
   const [carregando, setCarregando] = useState(true);
 
@@ -37,6 +42,7 @@ export default function RoteiroImprimirPage() {
         const res = await fetch(`/api/sessoes/${sessaoId}/pauta`);
         const data = await res.json();
         if (data.sessao) setSessao(data.sessao);
+        if (data.branding) setApiBranding(data.branding);
       } finally {
         setCarregando(false);
       }
@@ -82,16 +88,16 @@ export default function RoteiroImprimirPage() {
             <header className="flex items-center gap-5 border-b-2 border-slate-900 pb-6">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src="/logo.png"
-                alt="Brasão da Câmara Municipal de Itapoá"
+                src={branding.brasaoUrl}
+                alt={`Brasão da ${branding.nomeCamara}`}
                 className="w-20 h-20 object-contain shrink-0"
               />
               <div>
                 <p className="text-xs font-bold uppercase tracking-widest text-slate-600">
-                  Estado de Santa Catarina — Poder Legislativo
+                  {branding.estadoTitulo}
                 </p>
                 <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 uppercase">
-                  Câmara Municipal de Itapoá
+                  {branding.nomeCamara}
                 </h1>
                 <h2 className="text-base sm:text-lg font-bold text-blue-900 mt-1">
                   Roteiro da Presidência — {sessao.nome}

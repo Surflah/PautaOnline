@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { ordenarVereadoresRegimental, calcularQuorum } from '@/core/regimento';
-import { registrarAuditoria } from '@/lib/auth';
+import { getSessionCamaraId, registrarAuditoria, verificarSessaoDaCamara } from '@/lib/auth';
 import crypto from 'crypto';
 
 function gerarCarimboPauta(itens: { id: number; numero: number; titulo: string; votavel: boolean; votacaoEtapa: string }[]) {
@@ -16,21 +16,22 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const camaraId = await getSessionCamaraId();
     const { id } = await context.params;
     const sessaoId = Number(id);
     const { searchParams } = new URL(req.url);
     const itemIdParam = searchParams.get('itemId');
 
     const [sessao, vereadoresRaw] = await Promise.all([
-      prisma.sessao.findUnique({
-        where: { id: sessaoId },
+      prisma.sessao.findFirst({
+        where: { id: sessaoId, camaraId },
         include: {
           itens: {
             orderBy: { numero: 'asc' },
           },
         },
       }),
-      prisma.vereador.findMany(),
+      prisma.vereador.findMany({ where: { camaraId } }),
     ]);
 
     if (!sessao) {
@@ -40,7 +41,7 @@ export async function GET(
     const vereadores = ordenarVereadoresRegimental(vereadoresRaw);
     const itens = sessao.itens;
 
-    let itemAtual =
+    const itemAtual =
       itens.find((i) => i.id === Number(itemIdParam)) ||
       itens.find((i) => i.id === sessao.itemAtualId) ||
       itens[0] ||
@@ -88,13 +89,23 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const camaraId = await getSessionCamaraId();
     const { id } = await context.params;
     const sessaoId = Number(id);
+    const sessao = await verificarSessaoDaCamara(sessaoId, camaraId);
+    if (!sessao) {
+      return NextResponse.json({ error: 'Sessão não encontrada.' }, { status: 404 });
+    }
+
     const body = await req.json();
     const acao = String(body.acao || '');
 
     if (acao === 'mudar_item') {
       const pautaItemId = Number(body.pautaItemId);
+      const itemValido = await prisma.pautaItem.findFirst({ where: { id: pautaItemId, sessaoId } });
+      if (!itemValido) {
+        return NextResponse.json({ error: 'Item não encontrado.' }, { status: 404 });
+      }
       await prisma.sessao.update({
         where: { id: sessaoId },
         data: { itemAtualId: pautaItemId, status: 'EM_ANDAMENTO' },
@@ -104,32 +115,43 @@ export async function POST(
 
     if (acao === 'salvar_chamada') {
       const pautaItemId = Number(body.pautaItemId);
+      const itemValido = await prisma.pautaItem.findFirst({ where: { id: pautaItemId, sessaoId } });
+      if (!itemValido) {
+        return NextResponse.json({ error: 'Item não encontrado.' }, { status: 404 });
+      }
       const marcacoes: Record<string, 'Presente' | 'Ausente'> = body.marcacoes || {};
 
-      const ops = Object.entries(marcacoes).map(([verIdStr, status]) => {
-        const vereadorId = Number(verIdStr);
-        const st = status === 'Presente' ? 'Presente' : 'Ausente';
-        return prisma.presenca.upsert({
-          where: {
-            pautaItemId_vereadorId: { pautaItemId, vereadorId },
-          },
-          update: { status: st },
-          create: {
-            sessaoId,
-            pautaItemId,
-            vereadorId,
-            status: st,
-          },
+      const vereadores = await prisma.vereador.findMany({ where: { camaraId } });
+      const idsValidos = new Set(vereadores.map((v) => v.id));
+
+      const ops = Object.entries(marcacoes)
+        .filter(([verIdStr]) => idsValidos.has(Number(verIdStr)))
+        .map(([verIdStr, status]) => {
+          const vereadorId = Number(verIdStr);
+          const st = status === 'Presente' ? 'Presente' : 'Ausente';
+          return prisma.presenca.upsert({
+            where: {
+              pautaItemId_vereadorId: { pautaItemId, vereadorId },
+            },
+            update: { status: st },
+            create: {
+              sessaoId,
+              pautaItemId,
+              vereadorId,
+              status: st,
+            },
+          });
         });
-      });
 
       await prisma.$transaction(ops);
 
-      const vereadores = await prisma.vereador.findMany();
-      const presentesCount = Object.values(marcacoes).filter((s) => s === 'Presente').length;
+      const presentesCount = Object.entries(marcacoes).filter(
+        ([verIdStr, s]) => idsValidos.has(Number(verIdStr)) && s === 'Presente'
+      ).length;
       const quorum = calcularQuorum(vereadores, presentesCount);
 
       await registrarAuditoria({
+        camaraId,
         acao: 'REGISTRAR_CHAMADA',
         entidade: 'PautaItem',
         entidadeId: pautaItemId,
@@ -141,8 +163,9 @@ export async function POST(
 
     if (acao === 'limpar_chamada') {
       const pautaItemId = Number(body.pautaItemId);
-      await prisma.presenca.deleteMany({ where: { pautaItemId } });
+      await prisma.presenca.deleteMany({ where: { pautaItemId, sessaoId } });
       await registrarAuditoria({
+        camaraId,
         acao: 'LIMPAR_CHAMADA',
         entidade: 'PautaItem',
         entidadeId: pautaItemId,
@@ -152,14 +175,23 @@ export async function POST(
 
     if (acao === 'salvar_votacao') {
       const pautaItemId = Number(body.pautaItemId);
+      const itemValido = await prisma.pautaItem.findFirst({ where: { id: pautaItemId, sessaoId } });
+      if (!itemValido) {
+        return NextResponse.json({ error: 'Item não encontrado.' }, { status: 404 });
+      }
       const votosInput: Record<
         string,
         { voto: string; justificar?: boolean }
       > = body.votos || {};
 
-      await prisma.voto.deleteMany({ where: { pautaItemId } });
+      const vereadores = await prisma.vereador.findMany({ where: { camaraId } });
+      const idsValidos = new Set(vereadores.map((v) => v.id));
 
-      const entradas = Object.entries(votosInput).filter(([, val]) => Boolean(val?.voto));
+      await prisma.voto.deleteMany({ where: { pautaItemId, sessaoId } });
+
+      const entradas = Object.entries(votosInput).filter(
+        ([verIdStr, val]) => idsValidos.has(Number(verIdStr)) && Boolean(val?.voto)
+      );
       for (const [verIdStr, val] of entradas) {
         await prisma.voto.create({
           data: {
@@ -172,7 +204,6 @@ export async function POST(
         });
       }
 
-      // Contabiliza resultado regimental
       let sim = 0;
       let nao = 0;
       let abstencao = 0;
@@ -207,6 +238,7 @@ export async function POST(
       }
 
       await registrarAuditoria({
+        camaraId,
         acao: 'SALVAR_VOTACAO',
         entidade: 'PautaItem',
         entidadeId: pautaItemId,
@@ -227,6 +259,7 @@ export async function POST(
         data: { status: 'ENCERRADA' },
       });
       await registrarAuditoria({
+        camaraId,
         acao: 'FINALIZAR_SESSAO',
         entidade: 'Sessao',
         entidadeId: sessaoId,

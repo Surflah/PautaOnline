@@ -3,6 +3,8 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { CamaraId } from '@/core/tenants';
+import { useTenantBranding } from '@/hooks/useTenantBranding';
 import {
   LayoutDashboard,
   FileSpreadsheet,
@@ -13,10 +15,15 @@ import {
   Sparkles,
 } from 'lucide-react';
 
-export function NavbarInstitucional() {
+export function NavbarInstitucional({
+  initialCamaraId,
+}: {
+  initialCamaraId?: CamaraId;
+} = {}) {
   const pathname = usePathname();
   const router = useRouter();
   const [saindo, setSaindo] = useState(false);
+  const branding = useTenantBranding(initialCamaraId);
 
   async function handleLogout() {
     setSaindo(true);
@@ -30,27 +37,42 @@ export function NavbarInstitucional() {
   }
 
   const navItems = [
-    { href: '/', label: 'Painel Inicial', icon: LayoutDashboard },
-    { href: '/sessoes', label: 'Sessões & Pauta', icon: FileSpreadsheet },
-    { href: '/sessoes/montar-sapl', label: 'Montar do SAPL', icon: Sparkles },
-    { href: '/vereadores', label: 'Vereadores & IA', icon: Users },
-    { href: '/sessoes?modo=deliberar', label: 'Deliberação', icon: CheckCircle2 },
-    { href: '/palavra-livre', label: 'Espaço Regimental', icon: Mic2 },
-  ];
+    { href: '/', label: 'Painel Inicial', icon: LayoutDashboard, saplOnly: false },
+    { href: '/sessoes', label: 'Sessões & Pauta', icon: FileSpreadsheet, saplOnly: false },
+    { href: '/sessoes/montar-sapl', label: 'Montar do SAPL', icon: Sparkles, saplOnly: true },
+    { href: '/vereadores', label: 'Vereadores & IA', icon: Users, saplOnly: false },
+    { href: '/sessoes?modo=deliberar', label: 'Deliberação', icon: CheckCircle2, saplOnly: false },
+    { href: '/palavra-livre', label: 'Espaço Regimental', icon: Mic2, saplOnly: false },
+  ].filter((item) => !item.saplOnly || branding.temSapl);
+
+  const isQuatroMarcos = branding.camaraId === 'quatro-marcos';
 
   return (
     <header className="no-print sticky top-0 z-40 bg-[#0A2540] text-white shadow-lg border-b border-white/10">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-20 gap-4">
           <Link href="/" className="flex items-center gap-3.5 group shrink-0">
-            <div className="w-12 h-12 rounded-xl bg-white p-1.5 shadow-md flex items-center justify-center transition-transform group-hover:scale-105">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/logo.png"
-                alt="Brasão da Câmara Municipal de Itapoá"
-                className="w-full h-full object-contain"
-              />
-            </div>
+            {isQuatroMarcos ? (
+              <div className="h-13 px-3 py-1.5 rounded-xl bg-white shadow-md flex items-center justify-center transition-transform group-hover:scale-[1.02]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={branding.logoHorizontalUrl}
+                  alt={`Logo da ${branding.nomeCamara}`}
+                  fetchPriority="high"
+                  className="h-full w-auto max-w-[190px] object-contain"
+                />
+              </div>
+            ) : (
+              <div className="w-12 h-12 rounded-xl bg-white p-1.5 shadow-md flex items-center justify-center transition-transform group-hover:scale-105">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={branding.brasaoUrl}
+                  alt={`Brasão da ${branding.nomeCamara}`}
+                  fetchPriority="high"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            )}
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-extrabold text-lg tracking-tight text-white">
@@ -61,7 +83,7 @@ export function NavbarInstitucional() {
                 </span>
               </div>
               <p className="text-xs text-slate-300 font-medium">
-                Câmara Municipal de Itapoá — Poder Legislativo
+                {branding.subtituloNavbar}
               </p>
             </div>
           </Link>

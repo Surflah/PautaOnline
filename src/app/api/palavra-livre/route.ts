@@ -1,19 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { ordenarVereadoresRegimental } from '@/core/regimento';
-import { registrarAuditoria } from '@/lib/auth';
+import { getSessionCamaraId, registrarAuditoria, verificarSessaoDaCamara } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
   try {
+    const camaraId = await getSessionCamaraId();
     const { searchParams } = new URL(req.url);
     const sessaoIdParam = Number(searchParams.get('sessaoId') || 0);
 
     const [sessoes, vereadoresRaw] = await Promise.all([
       prisma.sessao.findMany({
+        where: { camaraId },
         orderBy: { id: 'desc' },
         select: { id: true, nome: true, status: true },
       }),
-      prisma.vereador.findMany(),
+      prisma.vereador.findMany({ where: { camaraId } }),
     ]);
 
     const sessaoAtiva =
@@ -41,12 +43,18 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const camaraId = await getSessionCamaraId();
     const body = await req.json();
     const acao = String(body.acao || 'salvar');
     const sessaoId = Number(body.sessaoId);
 
     if (!sessaoId) {
       return NextResponse.json({ error: 'Sessão não informada.' }, { status: 400 });
+    }
+
+    const sessao = await verificarSessaoDaCamara(sessaoId, camaraId);
+    if (!sessao) {
+      return NextResponse.json({ error: 'Sessão não encontrada.' }, { status: 404 });
     }
 
     if (acao === 'salvar') {
@@ -58,7 +66,9 @@ export async function POST(req: NextRequest) {
         where: { sessaoId },
       });
 
-      const vereadores = ordenarVereadoresRegimental(await prisma.vereador.findMany());
+      const vereadores = ordenarVereadoresRegimental(
+        await prisma.vereador.findMany({ where: { camaraId } })
+      );
 
       let contadorOrdem = 1;
       for (const v of vereadores) {
@@ -86,6 +96,7 @@ export async function POST(req: NextRequest) {
       }
 
       await registrarAuditoria({
+        camaraId,
         acao: 'SALVAR_PALAVRA_LIVRE',
         entidade: 'Sessao',
         entidadeId: sessaoId,
@@ -96,11 +107,13 @@ export async function POST(req: NextRequest) {
     }
 
     if (acao === 'sortear_ordem') {
+      const vereadores = await prisma.vereador.findMany({ where: { camaraId } });
+      const idsValidos = new Set(vereadores.map((v) => v.id));
+
       const inscritosIds: number[] = Array.isArray(body.inscritosIds)
-        ? body.inscritosIds.map(Number)
+        ? (body.inscritosIds as unknown[]).map(Number).filter((id: number) => idsValidos.has(id))
         : [];
 
-      // Embaralhamento Fisher-Yates para sorteio justo em plenário
       const embaralhados = [...inscritosIds];
       for (let i = embaralhados.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
@@ -109,7 +122,6 @@ export async function POST(req: NextRequest) {
 
       await prisma.palavraLivre.deleteMany({ where: { sessaoId } });
 
-      const vereadores = await prisma.vereador.findMany();
       for (const v of vereadores) {
         const pos = embaralhados.indexOf(v.id);
         const vaiFalar = pos !== -1;
@@ -125,6 +137,7 @@ export async function POST(req: NextRequest) {
       }
 
       await registrarAuditoria({
+        camaraId,
         acao: 'SORTEAR_PALAVRA_LIVRE',
         entidade: 'Sessao',
         entidadeId: sessaoId,
@@ -136,10 +149,13 @@ export async function POST(req: NextRequest) {
 
     if (acao === 'alterar_status') {
       const vereadorId = Number(body.vereadorId);
+      const vereador = await prisma.vereador.findFirst({ where: { id: vereadorId, camaraId } });
+      if (!vereador) {
+        return NextResponse.json({ error: 'Vereador não encontrado.' }, { status: 404 });
+      }
       const novoStatus = String(body.status || 'aguardando');
 
       if (novoStatus === 'falando') {
-        // Se um vereador começa a falar, marca quem estava 'falando' antes como 'concluido'
         await prisma.palavraLivre.updateMany({
           where: { sessaoId, status: 'falando' },
           data: { status: 'concluido' },
@@ -157,6 +173,7 @@ export async function POST(req: NextRequest) {
     if (acao === 'limpar') {
       await prisma.palavraLivre.deleteMany({ where: { sessaoId } });
       await registrarAuditoria({
+        camaraId,
         acao: 'LIMPAR_PALAVRA_LIVRE',
         entidade: 'Sessao',
         entidadeId: sessaoId,
@@ -170,6 +187,7 @@ export async function POST(req: NextRequest) {
         data: { status: 'ENCERRADA' },
       });
       await registrarAuditoria({
+        camaraId,
         acao: 'FINALIZAR_SESSAO',
         entidade: 'Sessao',
         entidadeId: sessaoId,

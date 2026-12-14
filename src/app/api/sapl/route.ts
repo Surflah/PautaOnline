@@ -7,10 +7,19 @@ import {
 } from '@/services/sapl.service';
 import { montarPreviaCompletaSapl, ItemPreviaRito } from '@/services/rito.service';
 import { prisma } from '@/lib/prisma';
-import { registrarAuditoria } from '@/lib/auth';
+import { getSessionCamaraId, registrarAuditoria } from '@/lib/auth';
+import { getTenantBranding } from '@/core/tenants';
 
 export async function GET(req: NextRequest) {
   try {
+    const camaraId = await getSessionCamaraId();
+    if (!getTenantBranding(camaraId).temSapl) {
+      return NextResponse.json(
+        { error: 'Integração SAPL não habilitada para este acesso.' },
+        { status: 403 }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
     const acao = searchParams.get('acao') || 'sessoes';
 
@@ -46,6 +55,14 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const camaraId = await getSessionCamaraId();
+    if (!getTenantBranding(camaraId).temSapl) {
+      return NextResponse.json(
+        { error: 'Integração SAPL não habilitada para este acesso.' },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json();
     const acao = String(body.acao || 'previa');
 
@@ -84,6 +101,7 @@ export async function POST(req: NextRequest) {
 
       const novaSessao = await prisma.sessao.create({
         data: {
+          camaraId,
           nome: nomeSessao,
           saplSessaoId,
           tipo: nomeSessao.toLowerCase().includes('comiss') ? 'Comissão' : 'Ordinária',
@@ -129,6 +147,7 @@ export async function POST(req: NextRequest) {
       }
 
       await registrarAuditoria({
+        camaraId,
         acao: 'MONTAR_PAUTA_SAPL',
         entidade: 'Sessao',
         entidadeId: novaSessao.id,

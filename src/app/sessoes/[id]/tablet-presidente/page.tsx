@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { calcularQuorum, verificarVotoPresidente } from '@/core/regimento';
+import { useTenantBranding } from '@/hooks/useTenantBranding';
 import {
   prepararFalaPresidente,
   limparTextoPresidente,
@@ -457,20 +458,36 @@ export default function TabletPresidentePage() {
   const classeFonte = TAMANHOS_FONTE[nivelFonte];
 
   // TELA DE ENTRADA — Ao clicar em Iniciar, entra em Tela Cheia limpa
+  const branding = useTenantBranding();
   if (!iniciado) {
     return (
       <main className="min-h-screen w-full bg-gradient-to-b from-[#0A2540] via-[#0F2942] to-[#081A2E] text-white flex flex-col items-center justify-center p-6 text-center select-none">
         <div className="max-w-xl w-full bg-white/10 backdrop-blur-md border border-white/15 rounded-3xl p-8 sm:p-12 shadow-2xl space-y-8">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/logo.png"
-            alt="Brasão da Câmara Municipal de Itapoá"
-            className="w-24 h-24 mx-auto object-contain bg-white rounded-2xl p-2 shadow-lg"
-          />
+          {branding.camaraId === 'quatro-marcos' ? (
+            <div className="max-w-[280px] mx-auto bg-white rounded-2xl px-4 py-3 shadow-lg">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={branding.logoHorizontalUrl}
+                alt={`Logo da ${branding.nomeCamara}`}
+                fetchPriority="high"
+                className="w-full h-auto max-h-20 object-contain"
+              />
+            </div>
+          ) : (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={branding.brasaoUrl}
+                alt={`Brasão da ${branding.nomeCamara}`}
+                fetchPriority="high"
+                className="w-24 h-24 mx-auto object-contain bg-white rounded-2xl p-2 shadow-lg"
+              />
+            </>
+          )}
 
           <div className="space-y-2">
             <p className="text-xs font-extrabold uppercase tracking-widest text-blue-200">
-              Câmara Municipal de Itapoá — Mesa Diretora
+              {branding.nomeCamara} — Mesa Diretora
             </p>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
               Tablet do Presidente

@@ -1,15 +1,39 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Lock, User, ArrowRight, ShieldCheck, AlertCircle } from 'lucide-react';
+import { getTenantBranding, CamaraId } from '@/core/tenants';
+import { Lock, User, ArrowRight, ShieldCheck, AlertCircle, Eye, EyeOff } from 'lucide-react';
 
 export default function LoginPage() {
   const router = useRouter();
   const [usuario, setUsuario] = useState('');
   const [senha, setSenha] = useState('');
+  const [mostrarSenha, setMostrarSenha] = useState(false);
   const [erro, setErro] = useState('');
   const [carregando, setCarregando] = useState(false);
+  const [camaraUrlHint, setCamaraUrlHint] = useState<CamaraId>('itapoa');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      const param = sp.get('camara');
+      if (param === 'quatro-marcos') {
+        setCamaraUrlHint('quatro-marcos');
+      }
+    }
+  }, []);
+
+  const userLower = usuario.trim().toLowerCase();
+  const camaraPreview: CamaraId =
+    userLower.startsWith('quatro') || userLower.includes('4marcos')
+      ? 'quatro-marcos'
+      : userLower === 'camara'
+      ? 'itapoa'
+      : camaraUrlHint;
+
+  const branding = getTenantBranding(camaraPreview);
+  const isQuatroMarcos = branding.camaraId === 'quatro-marcos';
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -42,19 +66,32 @@ export default function LoginPage() {
     <div className="min-h-screen flex flex-col justify-center items-center bg-gradient-to-br from-[#0A2540] via-[#0F172A] to-[#1E293B] p-4 sm:p-6">
       <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200/80 overflow-hidden">
         <div className="bg-[#0A2540] px-8 pt-9 pb-7 text-center border-b border-slate-800">
-          <div className="w-24 h-24 mx-auto mb-4 rounded-2xl bg-white p-2.5 shadow-lg flex items-center justify-center">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/logo.png"
-              alt="Brasão da Câmara Municipal de Itapoá"
-              className="w-full h-full object-contain"
-            />
-          </div>
+          {isQuatroMarcos ? (
+            <div className="mx-auto mb-4 max-w-[290px] rounded-2xl bg-white px-4 py-3 shadow-lg flex items-center justify-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={branding.logoHorizontalUrl}
+                alt={`Logo da ${branding.nomeCamara}`}
+                fetchPriority="high"
+                className="w-full h-auto max-h-20 object-contain"
+              />
+            </div>
+          ) : (
+            <div className="w-24 h-24 mx-auto mb-4 rounded-2xl bg-white p-2.5 shadow-lg flex items-center justify-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={branding.brasaoUrl}
+                alt={`Brasão da ${branding.nomeCamara}`}
+                fetchPriority="high"
+                className="w-full h-full object-contain"
+              />
+            </div>
+          )}
           <h1 className="text-2xl font-extrabold text-white tracking-tight">
             PautaOnline
           </h1>
           <p className="text-sm text-blue-200 font-medium mt-1">
-            Câmara Municipal de Itapoá — SC
+            {branding.nomeCamara} — {branding.cidadeUf.split('—')[1]?.trim() || ''}
           </p>
         </div>
 
@@ -84,9 +121,13 @@ export default function LoginPage() {
                 type="text"
                 required
                 autoComplete="username"
+                spellCheck={false}
+                autoCorrect="off"
+                autoCapitalize="none"
+                enterKeyHint="next"
                 value={usuario}
                 onChange={(e) => setUsuario(e.target.value)}
-                placeholder="Ex: camara"
+                placeholder={isQuatroMarcos ? 'quatromarcos' : 'Ex: camara'}
                 className="w-full pl-12 pr-4 py-3.5 rounded-xl border border-slate-300 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 transition-all text-base"
               />
             </div>
@@ -104,14 +145,23 @@ export default function LoginPage() {
               <input
                 id="senha"
                 name="senha"
-                type="password"
+                type={mostrarSenha ? 'text' : 'password'}
                 required
                 autoComplete="current-password"
+                enterKeyHint="done"
                 value={senha}
                 onChange={(e) => setSenha(e.target.value)}
                 placeholder="••••••••••"
-                className="w-full pl-12 pr-4 py-3.5 rounded-xl border border-slate-300 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 transition-all text-base"
+                className="w-full pl-12 pr-12 py-3.5 rounded-xl border border-slate-300 text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 transition-all text-base"
               />
+              <button
+                type="button"
+                onClick={() => setMostrarSenha((prev) => !prev)}
+                aria-label={mostrarSenha ? 'Ocultar senha' : 'Mostrar senha'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                {mostrarSenha ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+              </button>
             </div>
           </div>
 

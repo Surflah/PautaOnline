@@ -4,6 +4,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { NavbarInstitucional } from '@/components/NavbarInstitucional';
+import { useTenantBranding } from '@/hooks/useTenantBranding';
 import { TIPOS_MATERIA_OFICIAIS, ETAPAS_VOTACAO } from '@/core/regimento';
 import {
   FileSpreadsheet,
@@ -71,6 +72,7 @@ interface SaplOrdemDiaItem {
 export default function GerenciarPautaPage() {
   const params = useParams();
   const sessaoId = String(params.id || '');
+  const branding = useTenantBranding();
 
   const [sessao, setSessao] = useState<SessaoDetalhe | null>(null);
   const [outrasSessoes, setOutrasSessoes] = useState<OutraSessaoResumo[]>([]);
@@ -464,14 +466,16 @@ export default function GerenciarPautaPage() {
               <span>Importar de Outra Sessão</span>
             </button>
 
-            <button
-              type="button"
-              onClick={abrirModalImportarSapl}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm transition-all cursor-pointer"
-            >
-              <Globe className="w-4 h-4" />
-              <span>Importar Ordem do Dia SAPL</span>
-            </button>
+            {branding.temSapl && (
+              <button
+                type="button"
+                onClick={abrirModalImportarSapl}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm transition-all cursor-pointer"
+              >
+                <Globe className="w-4 h-4" />
+                <span>Importar Ordem do Dia SAPL</span>
+              </button>
+            )}
 
             <button
               type="button"

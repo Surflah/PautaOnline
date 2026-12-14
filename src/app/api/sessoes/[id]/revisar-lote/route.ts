@@ -5,27 +5,29 @@ import {
   extrairPaginasDoPdfLocal,
   revisarDocumentoPdfComIA,
 } from '@/services/ia-leitura.service';
-import { registrarAuditoria } from '@/lib/auth';
+import { getSessionCamaraId, registrarAuditoria, verificarSessaoDaCamara } from '@/lib/auth';
+import { chaveConfigTenant } from '@/core/tenants';
 
 export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const camaraId = await getSessionCamaraId();
     const { id } = await context.params;
     const sessaoId = Number(id);
 
     const [sessao, geminiCfg, openaiCfg] = await Promise.all([
-      prisma.sessao.findUnique({
-        where: { id: sessaoId },
+      prisma.sessao.findFirst({
+        where: { id: sessaoId, camaraId },
         include: {
           itens: {
             orderBy: { numero: 'asc' },
           },
         },
       }),
-      prisma.configuracao.findUnique({ where: { chave: 'gemini_key' } }),
-      prisma.configuracao.findUnique({ where: { chave: 'openai_key' } }),
+      prisma.configuracao.findUnique({ where: { chave: chaveConfigTenant('gemini_key', camaraId) } }),
+      prisma.configuracao.findUnique({ where: { chave: chaveConfigTenant('openai_key', camaraId) } }),
     ]);
 
     if (!sessao) {
@@ -61,12 +63,23 @@ export async function GET(
       };
     });
 
+    const geminiKey = (
+      geminiCfg?.valor ||
+      (camaraId === 'itapoa' ? process.env.GEMINI_API_KEY : '') ||
+      ''
+    ).trim();
+    const openaiKey = (
+      openaiCfg?.valor ||
+      (camaraId === 'itapoa' ? process.env.OPENAI_API_KEY : '') ||
+      ''
+    ).trim();
+
     return NextResponse.json({
       sessao: { id: sessao.id, nome: sessao.nome },
       itens: itensMapeados,
       iaStatus: {
-        geminiAtivo: Boolean((geminiCfg?.valor || process.env.GEMINI_API_KEY || '').trim()),
-        openaiAtivo: Boolean((openaiCfg?.valor || process.env.OPENAI_API_KEY || '').trim()),
+        geminiAtivo: Boolean(geminiKey),
+        openaiAtivo: Boolean(openaiKey),
       },
     });
   } catch (err) {
@@ -80,18 +93,24 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const camaraId = await getSessionCamaraId();
     const { id } = await context.params;
     const sessaoId = Number(id);
+    const sessao = await verificarSessaoDaCamara(sessaoId, camaraId);
+    if (!sessao) {
+      return NextResponse.json({ error: 'Sessão não encontrada.' }, { status: 404 });
+    }
+
     const body = await req.json();
     const pautaId = Number(body.pautaId);
 
     const [item, geminiCfg, openaiCfg] = await Promise.all([
-      prisma.pautaItem.findUnique({ where: { id: pautaId } }),
-      prisma.configuracao.findUnique({ where: { chave: 'gemini_key' } }),
-      prisma.configuracao.findUnique({ where: { chave: 'openai_key' } }),
+      prisma.pautaItem.findFirst({ where: { id: pautaId, sessaoId } }),
+      prisma.configuracao.findUnique({ where: { chave: chaveConfigTenant('gemini_key', camaraId) } }),
+      prisma.configuracao.findUnique({ where: { chave: chaveConfigTenant('openai_key', camaraId) } }),
     ]);
 
-    if (!item || item.sessaoId !== sessaoId) {
+    if (!item) {
       return NextResponse.json({ error: 'Item não encontrado na sessão.' }, { status: 404 });
     }
 
@@ -100,8 +119,16 @@ export async function POST(
     }
 
     const paginasExtraidas = await extrairPaginasDoPdfLocal(item.pdfUrl);
-    const geminiKey = (geminiCfg?.valor || process.env.GEMINI_API_KEY || '').trim();
-    const openaiKey = (openaiCfg?.valor || process.env.OPENAI_API_KEY || '').trim();
+    const geminiKey = (
+      geminiCfg?.valor ||
+      (camaraId === 'itapoa' ? process.env.GEMINI_API_KEY : '') ||
+      ''
+    ).trim();
+    const openaiKey = (
+      openaiCfg?.valor ||
+      (camaraId === 'itapoa' ? process.env.OPENAI_API_KEY : '') ||
+      ''
+    ).trim();
 
     const { paginas: paginasRevisadas, provedorIa } = await revisarDocumentoPdfComIA({
       paginasAtuais: paginasExtraidas,
@@ -119,6 +146,7 @@ export async function POST(
     });
 
     await registrarAuditoria({
+      camaraId,
       acao: 'REVISAR_LEITURA_IA',
       entidade: 'PautaItem',
       entidadeId: pautaId,

@@ -8,15 +8,24 @@ import {
   VOZES_TTS_DISPONIVEIS,
   VOZ_PADRAO,
 } from '@/services/ia-leitura.service';
-import { registrarAuditoria } from '@/lib/auth';
+import { getSessionCamaraId, registrarAuditoria, verificarSessaoDaCamara } from '@/lib/auth';
+import { CamaraId, chaveConfigTenant } from '@/core/tenants';
 
-async function obterChavesIa() {
+async function obterChavesIa(camaraId: CamaraId) {
   const [geminiCfg, openaiCfg] = await Promise.all([
-    prisma.configuracao.findUnique({ where: { chave: 'gemini_key' } }),
-    prisma.configuracao.findUnique({ where: { chave: 'openai_key' } }),
+    prisma.configuracao.findUnique({ where: { chave: chaveConfigTenant('gemini_key', camaraId) } }),
+    prisma.configuracao.findUnique({ where: { chave: chaveConfigTenant('openai_key', camaraId) } }),
   ]);
-  const geminiKey = (geminiCfg?.valor || process.env.GEMINI_API_KEY || '').trim();
-  const openaiKey = (openaiCfg?.valor || process.env.OPENAI_API_KEY || '').trim();
+  const geminiKey = (
+    geminiCfg?.valor ||
+    (camaraId === 'itapoa' ? process.env.GEMINI_API_KEY : '') ||
+    ''
+  ).trim();
+  const openaiKey = (
+    openaiCfg?.valor ||
+    (camaraId === 'itapoa' ? process.env.OPENAI_API_KEY : '') ||
+    ''
+  ).trim();
   return { geminiKey, openaiKey };
 }
 
@@ -25,6 +34,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const camaraId = await getSessionCamaraId();
     const { id } = await context.params;
     const sessaoId = Number(id);
     const { searchParams } = new URL(req.url);
@@ -32,11 +42,16 @@ export async function GET(
     const ignoreCache = searchParams.get('ignoreCache') === '1';
 
     if (pautaIdParam) {
-      const item = await prisma.pautaItem.findUnique({
-        where: { id: pautaIdParam },
+      const sessao = await verificarSessaoDaCamara(sessaoId, camaraId);
+      if (!sessao) {
+        return NextResponse.json({ error: 'Sessão não encontrada.' }, { status: 404 });
+      }
+
+      const item = await prisma.pautaItem.findFirst({
+        where: { id: pautaIdParam, sessaoId },
       });
 
-      if (!item || item.sessaoId !== sessaoId) {
+      if (!item) {
         return NextResponse.json({ error: 'Item não encontrado.' }, { status: 404 });
       }
 
@@ -80,15 +95,15 @@ export async function GET(
     }
 
     const [sessao, chaves] = await Promise.all([
-      prisma.sessao.findUnique({
-        where: { id: sessaoId },
+      prisma.sessao.findFirst({
+        where: { id: sessaoId, camaraId },
         include: {
           itens: {
             orderBy: { numero: 'asc' },
           },
         },
       }),
-      obterChavesIa(),
+      obterChavesIa(camaraId),
     ]);
 
     if (!sessao) {
@@ -118,12 +133,18 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const camaraId = await getSessionCamaraId();
     const { id } = await context.params;
     const sessaoId = Number(id);
+    const sessao = await verificarSessaoDaCamara(sessaoId, camaraId);
+    if (!sessao) {
+      return NextResponse.json({ error: 'Sessão não encontrada.' }, { status: 404 });
+    }
+
     const body = await req.json();
     const acao = String(body.acao || '');
 
-    const { geminiKey, openaiKey } = await obterChavesIa();
+    const { geminiKey, openaiKey } = await obterChavesIa(camaraId);
 
     if (acao === 'revisar_ia') {
       const pautaId = Number(body.pautaId || 0);
@@ -132,7 +153,7 @@ export async function POST(
         : [];
 
       const item = pautaId
-        ? await prisma.pautaItem.findUnique({ where: { id: pautaId } })
+        ? await prisma.pautaItem.findFirst({ where: { id: pautaId, sessaoId } })
         : null;
 
       const { paginas: revisadas, provedorIa } = await revisarDocumentoPdfComIA({
@@ -151,12 +172,17 @@ export async function POST(
 
     if (acao === 'salvar_roteiro') {
       const pautaId = Number(body.pautaId);
+      const item = await prisma.pautaItem.findFirst({ where: { id: pautaId, sessaoId } });
+      if (!item) {
+        return NextResponse.json({ error: 'Item não encontrado.' }, { status: 404 });
+      }
+
       const paginas: PaginaRoteiroLeitura[] = Array.isArray(body.paginas)
         ? body.paginas.map((p: PaginaRoteiroLeitura) => ({
             pagina_real: Number(p.pagina_real),
             texto: String(p.texto || '').trim(),
             pular: Boolean(p.pular),
-            audio_url: null, // invalida sempre audio_url antigo ao salvar edição
+            audio_url: null,
           }))
         : [];
 
@@ -169,6 +195,7 @@ export async function POST(
       });
 
       await registrarAuditoria({
+        camaraId,
         acao: 'SALVAR_ROTEIRO_LEITURA',
         entidade: 'PautaItem',
         entidadeId: pautaId,
@@ -180,6 +207,11 @@ export async function POST(
 
     if (acao === 'gerar_audio') {
       const pautaId = Number(body.pautaId);
+      const item = await prisma.pautaItem.findFirst({ where: { id: pautaId, sessaoId } });
+      if (!item) {
+        return NextResponse.json({ error: 'Item não encontrado.' }, { status: 404 });
+      }
+
       const pagina = Number(body.pagina || 1);
       const texto = String(body.texto || '').trim();
       const voz = String(body.voz || VOZ_PADRAO);
@@ -192,8 +224,7 @@ export async function POST(
         openaiKey,
       });
 
-      const item = await prisma.pautaItem.findUnique({ where: { id: pautaId } });
-      if (item?.paginasRevisadasJson) {
+      if (item.paginasRevisadasJson) {
         try {
           const pags: PaginaRoteiroLeitura[] = JSON.parse(item.paginasRevisadasJson);
           const atualizadas = pags.map((p) =>

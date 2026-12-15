@@ -14,6 +14,7 @@ interface EstadoSyncLeitura {
   pdfUrl: string | null;
   pagina: number;
   scrollRatio: number;
+  yRatioCanvas?: number | null;
   scrollY: number;
   maxScroll: number;
   audioUrl: string | null;
@@ -342,12 +343,31 @@ export default function TelaoLeituraObsPage() {
         }
 
         const container = viewportRef.current;
+        const canvas = canvasRef.current;
         if (container) {
           const maxScrollTelao = Math.max(
             0,
             container.scrollHeight - container.clientHeight
           );
-          targetScrollRef.current = (estado.scrollRatio || 0) * maxScrollTelao;
+          if (
+            typeof estado.yRatioCanvas === 'number' &&
+            Number.isFinite(estado.yRatioCanvas) &&
+            canvas &&
+            canvas.height > 0
+          ) {
+            const yNoCanvas = estado.yRatioCanvas * canvas.height;
+            const offsetCanvas = canvas.offsetTop || 24;
+            const linhaLeituraOffset = container.clientHeight * 0.36;
+            targetScrollRef.current = Math.max(
+              0,
+              Math.min(
+                maxScrollTelao,
+                offsetCanvas + yNoCanvas - linhaLeituraOffset
+              )
+            );
+          } else {
+            targetScrollRef.current = (estado.scrollRatio || 0) * maxScrollTelao;
+          }
         }
       } catch (err: unknown) {
         if (

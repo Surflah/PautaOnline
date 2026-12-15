@@ -5,6 +5,11 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import Script from 'next/script';
 import {
+  alinharLinhasPdfAoRoteiro,
+  LinhaBrutaPdf,
+  LinhaPdfAncorada,
+} from '@/core/alinhamento-pdf-roteiro';
+import {
   Play,
   Pause,
   SkipBack,
@@ -58,15 +63,6 @@ interface PontoSincroniaAudio {
   fracTexto: number;
 }
 
-interface LinhaPdfAncorada {
-  numeroLinha: number;
-  canvasY: number;
-  altura: number;
-  texto: string;
-  fracInicio: number;
-  fracFim: number;
-}
-
 interface VozNativaSistema {
   name: string;
   lang: string;
@@ -81,27 +77,6 @@ function hashTextoRapido(s: string): string {
     h = Math.imul(h, 16777619);
   }
   return (h >>> 0).toString(16);
-}
-
-function normalizarTxt(s: string): string {
-  return (s || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function probeWord(str: string): string | null {
-  const words = normalizarTxt(str).split(' ');
-  let best = '';
-  for (const w of words) {
-    if (w.length >= 4 && /[a-z]/.test(w) && w.length > best.length) {
-      best = w;
-    }
-  }
-  return best.length >= 4 ? best : null;
 }
 
 export default function PainelProLeituraPage() {
@@ -144,6 +119,7 @@ export default function PainelProLeituraPage() {
   const [rolagemManualAtiva, setRolagemManualAtiva] = useState(false);
   const [mostrarGcFlutuante, setMostrarGcFlutuante] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState('');
+  const [linhasAncoradas, setLinhasAncoradas] = useState<LinhaPdfAncorada[]>([]);
   const [linhaAtivaIdx, setLinhaAtivaIdx] = useState<number>(0);
   const [totalLinhasPagina, setTotalLinhasPagina] = useState<number>(0);
   const [canvasDim, setCanvasDim] = useState<{ width: number; height: number }>({
@@ -173,6 +149,7 @@ export default function PainelProLeituraPage() {
 
   // Referências PDF.js, Canvas, Audio & Web Audio API GainNode
   const viewportContainerRef = useRef<HTMLDivElement | null>(null);
+  const canvasWrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -213,6 +190,12 @@ export default function PainelProLeituraPage() {
     { fracAudio: 1, fracTexto: 1 },
   ]);
   const linhasPdfRef = useRef<LinhaPdfAncorada[]>([]);
+  const linhasBrutasCacheRef = useRef<{
+    chave: string;
+    canvasHeight: number;
+    linhas: LinhaBrutaPdf[];
+  } | null>(null);
+  const yRatioCanvasAtivoRef = useRef<number | null>(null);
   const pageContentBottomYRef = useRef<number>(0);
   const fracFalaNativaRef = useRef<number>(0);
   const usandoFalaNativaRef = useRef<boolean>(false);
@@ -400,6 +383,22 @@ export default function PainelProLeituraPage() {
       const pagAtual =
         paginasRef.current[paginaIdxRef.current]?.pagina_real || 1;
 
+      let yRatioCanvas: number | null = yRatioCanvasAtivoRef.current;
+      if (
+        rolagemManualAtiva &&
+        container &&
+        canvasRef.current &&
+        canvasRef.current.height > 0
+      ) {
+        const offsetCanvas = canvasWrapperRef.current?.offsetTop ?? 24;
+        const yManualNoCanvas =
+          scrollY + container.clientHeight * 0.36 - offsetCanvas;
+        yRatioCanvas = Math.min(
+          1,
+          Math.max(0, yManualNoCanvas / canvasRef.current.height)
+        );
+      }
+
       try {
         await fetch(`/api/sessoes/${sessaoId}/leitura-sync`, {
           method: 'POST',
@@ -412,6 +411,7 @@ export default function PainelProLeituraPage() {
             pdfUrl: item.pdfUrl,
             pagina: overrides?.pagina ?? pagAtual,
             scrollRatio,
+            yRatioCanvas,
             scrollY,
             maxScroll,
             audioUrl:
@@ -430,7 +430,69 @@ export default function PainelProLeituraPage() {
         // Ignora erro transitório
       }
     },
-    [sessaoId, isPlaying, saidaAudio, playbackRate, volumeBoost]
+    [sessaoId, isPlaying, saidaAudio, playbackRate, volumeBoost, rolagemManualAtiva]
+  );
+
+  // Aplica alinhamento entre as linhas brutas do PDF e o texto efetivamente editado/falado
+  const aplicarAlinhamentoLinhasNoTexto = useCallback(
+    (
+      linhasBrutas: LinhaBrutaPdf[],
+      textoRoteiro: string,
+      alturaCanvas: number,
+      reposicionarScrollInicial: boolean
+    ) => {
+      if (linhasBrutas.length === 0) {
+        linhasPdfRef.current = [];
+        setLinhasAncoradas([]);
+        setTotalLinhasPagina(0);
+        setLinhaAtivaIdx(0);
+        yRatioCanvasAtivoRef.current = null;
+        return;
+      }
+
+      const linhasFinais = alinharLinhasPdfAoRoteiro(
+        linhasBrutas,
+        textoRoteiro || ''
+      );
+
+      linhasPdfRef.current = linhasFinais;
+      setLinhasAncoradas(linhasFinais);
+      setTotalLinhasPagina(linhasFinais.length);
+      setLinhaAtivaIdx(0);
+
+      if (linhasFinais.length > 0 && alturaCanvas > 0) {
+        pageContentBottomYRef.current =
+          linhasFinais[linhasFinais.length - 1].canvasY;
+        yRatioCanvasAtivoRef.current = Math.min(
+          1,
+          Math.max(0, linhasFinais[0].canvasY / alturaCanvas)
+        );
+      } else {
+        yRatioCanvasAtivoRef.current = null;
+      }
+
+      if (reposicionarScrollInicial && viewportContainerRef.current) {
+        const container = viewportContainerRef.current;
+        if (linhasFinais.length > 0) {
+          const offsetCanvas = canvasWrapperRef.current?.offsetTop ?? 24;
+          const linhaLeituraOffset = container.clientHeight * 0.36;
+          const maxScroll = Math.max(
+            0,
+            container.scrollHeight - container.clientHeight
+          );
+          container.scrollTop = Math.max(
+            0,
+            Math.min(
+              maxScroll,
+              offsetCanvas + linhasFinais[0].canvasY - linhaLeituraOffset
+            )
+          );
+        } else {
+          container.scrollTop = 0;
+        }
+      }
+    },
+    []
   );
 
   const selecionarItemParaLeitura = useCallback(
@@ -443,6 +505,11 @@ export default function PainelProLeituraPage() {
       paginasRef.current = [];
       setPaginaIdx(0);
       paginaIdxRef.current = 0;
+      linhasPdfRef.current = [];
+      linhasBrutasCacheRef.current = null;
+      yRatioCanvasAtivoRef.current = null;
+      setLinhasAncoradas([]);
+      setTotalLinhasPagina(0);
       setLinhaAtivaIdx(0);
       setAudiosProntosCount(0);
       setRolagemManualAtiva(false);
@@ -650,93 +717,28 @@ export default function PainelProLeituraPage() {
           }
         }
 
-        if (linhasAgrupadas.length === 0) {
-          linhasPdfRef.current = [];
-          setTotalLinhasPagina(0);
-          return;
-        }
+        const linhasBrutas: LinhaBrutaPdf[] = linhasAgrupadas.map((l) => ({
+          y: l.y,
+          altura: l.altura,
+          texto: l.partes.join(' '),
+        }));
 
-        pageContentBottomYRef.current =
-          linhasAgrupadas[linhasAgrupadas.length - 1].y;
-        const yMin = linhasAgrupadas[0].y;
-        const ySpan = Math.max(1, pageContentBottomYRef.current - yMin);
+        linhasBrutasCacheRef.current = {
+          chave: `${itemAtivo.pdfUrl}::${numPag}`,
+          canvasHeight: canvas.height,
+          linhas: linhasBrutas,
+        };
 
-        const textoFaladoNorm = normalizarTxt(paginaAtualObj.texto || '');
-        const ancorasPorLinha: (number | null)[] = new Array(
-          linhasAgrupadas.length
-        ).fill(null);
+        const pagMaisRecente =
+          paginasRef.current.find((p) => p.pagina_real === numPag) ||
+          paginaAtualObj;
 
-        if (textoFaladoNorm.length > 30) {
-          let cursor = 0;
-          for (let i = 0; i < linhasAgrupadas.length; i++) {
-            const textoLinha = linhasAgrupadas[i].partes.join(' ');
-            const probe = probeWord(textoLinha);
-            if (!probe) continue;
-            const idx = textoFaladoNorm.indexOf(probe, cursor);
-            if (idx === -1) continue;
-            const frac = idx / textoFaladoNorm.length;
-            const yFrac = (linhasAgrupadas[i].y - yMin) / ySpan;
-            if (frac - yFrac > 0.35) continue;
-            cursor = idx + probe.length;
-            ancorasPorLinha[i] = frac;
-          }
-        }
-
-        const tamanhos = linhasAgrupadas.map((l) =>
-          Math.max(4, l.partes.join(' ').length)
+        aplicarAlinhamentoLinhasNoTexto(
+          linhasBrutas,
+          pagMaisRecente?.texto || '',
+          canvas.height,
+          true
         );
-        const totalCharsLinhas = Math.max(
-          1,
-          tamanhos.reduce((a, b) => a + b, 0)
-        );
-
-        let acum = 0;
-        const linhasFinais: LinhaPdfAncorada[] = [];
-        for (let i = 0; i < linhasAgrupadas.length; i++) {
-          const fracCharInicio = acum / totalCharsLinhas;
-          acum += tamanhos[i];
-          const fracCharFim = acum / totalCharsLinhas;
-
-          const fracAncora = ancorasPorLinha[i];
-          const fracInicio =
-            fracAncora !== null
-              ? fracAncora * 0.7 + fracCharInicio * 0.3
-              : fracCharInicio;
-
-          linhasFinais.push({
-            numeroLinha: i + 1,
-            canvasY: linhasAgrupadas[i].y,
-            altura: linhasAgrupadas[i].altura,
-            texto: linhasAgrupadas[i].partes.join(' '),
-            fracInicio,
-            fracFim: fracCharFim,
-          });
-        }
-
-        for (let i = 0; i < linhasFinais.length; i++) {
-          if (i === 0) {
-            linhasFinais[i].fracInicio = 0;
-          } else {
-            linhasFinais[i].fracInicio = Math.max(
-              linhasFinais[i - 1].fracInicio + 0.002,
-              Math.min(0.99, linhasFinais[i].fracInicio)
-            );
-          }
-        }
-        for (let i = 0; i < linhasFinais.length; i++) {
-          linhasFinais[i].fracFim =
-            i < linhasFinais.length - 1
-              ? linhasFinais[i + 1].fracInicio
-              : 1.0;
-        }
-
-        linhasPdfRef.current = linhasFinais;
-        setTotalLinhasPagina(linhasFinais.length);
-        setLinhaAtivaIdx(0);
-
-        if (viewportContainerRef.current) {
-          viewportContainerRef.current.scrollTop = 0;
-        }
       } catch (err: unknown) {
         if (
           err &&
@@ -768,8 +770,24 @@ export default function PainelProLeituraPage() {
     pdfjsPronto,
     itemAtivo?.pdfUrl,
     paginaAtualObj?.pagina_real,
-    paginaAtualObj?.texto,
+    aplicarAlinhamentoLinhasNoTexto,
   ]);
+
+  // Realinha instantaneamente as linhas do PDF (sem piscar o canvas) sempre que o texto do roteiro for editado
+  useEffect(() => {
+    if (!itemAtivo?.pdfUrl || !paginaAtualObj) return;
+    const chaveEsperada = `${itemAtivo.pdfUrl}::${paginaAtualObj.pagina_real}`;
+    const cache = linhasBrutasCacheRef.current;
+    if (cache && cache.chave === chaveEsperada) {
+      aplicarAlinhamentoLinhasNoTexto(
+        cache.linhas,
+        paginaAtualObj.texto || '',
+        cache.canvasHeight,
+        !isPlaying
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paginaAtualObj?.texto, itemAtivo?.pdfUrl, paginaAtualObj?.pagina_real]);
 
   // Configura Web Audio API GainNode para amplificação limpa de voz localmente (quando não mudo)
   function conectarGainNodeSeNecessario() {
@@ -909,6 +927,15 @@ export default function PainelProLeituraPage() {
         linhaAtual.canvasY + tLinha * (proxLinha.canvasY - linhaAtual.canvasY);
     }
 
+    const canvasH = canvasRef.current?.height || 0;
+    if (canvasH > 0) {
+      yRatioCanvasAtivoRef.current = Math.min(
+        1,
+        Math.max(0, yAlvoCanvas / canvasH)
+      );
+    }
+
+    const offsetCanvas = canvasWrapperRef.current?.offsetTop ?? 24;
     const linhaLeituraOffset = container.clientHeight * 0.36;
     const maxScroll = Math.max(
       0,
@@ -916,7 +943,7 @@ export default function PainelProLeituraPage() {
     );
     const scrollDesejado = Math.max(
       0,
-      Math.min(maxScroll, yAlvoCanvas + 24 - linhaLeituraOffset)
+      Math.min(maxScroll, offsetCanvas + yAlvoCanvas - linhaLeituraOffset)
     );
 
     return {
@@ -1482,6 +1509,23 @@ export default function PainelProLeituraPage() {
         setPaginaIdx(alvo);
         paginaIdxRef.current = alvo;
 
+        // Realinha imediatamente as linhas do PDF antes mesmo de iniciar o áudio
+        const pagAlvo = paginasLimpas[alvo];
+        const cache = linhasBrutasCacheRef.current;
+        if (
+          itemAtivo.pdfUrl &&
+          pagAlvo &&
+          cache &&
+          cache.chave === `${itemAtivo.pdfUrl}::${pagAlvo.pagina_real}`
+        ) {
+          aplicarAlinhamentoLinhasNoTexto(
+            cache.linhas,
+            pagAlvo.texto,
+            cache.canvasHeight,
+            true
+          );
+        }
+
         // Gera e já inicia com o NOVO texto editado + dispara geração das demais páginas em background
         await tocarPagina(alvo, paginasLimpas);
         gerarTodosAudiosBackground(
@@ -1504,7 +1548,8 @@ export default function PainelProLeituraPage() {
     }
   }
 
-  const linhaAtivaObj = linhasPdfRef.current[linhaAtivaIdx] || null;
+  const linhaAtivaObj =
+    linhasAncoradas[linhaAtivaIdx] || linhasPdfRef.current[linhaAtivaIdx] || null;
   const totalPaginasLegiveis = paginas.filter(
     (p) => !p.pular && (p.texto || '').trim().length > 0
   ).length;
@@ -1916,6 +1961,7 @@ export default function PainelProLeituraPage() {
 
           {itemAtivo?.pdfUrl ? (
             <div
+              ref={canvasWrapperRef}
               className="relative mx-auto shadow-2xl rounded-xl overflow-hidden bg-white"
               style={{
                 width: canvasDim.width > 0 ? `${canvasDim.width}px` : 'auto',

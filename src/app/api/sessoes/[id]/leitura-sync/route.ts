@@ -70,6 +70,10 @@ export async function POST(
       pdfUrl: body.pdfUrl ? String(body.pdfUrl) : null,
       pagina: Number(body.pagina || 1),
       scrollRatio: Number(body.scrollRatio || 0),
+      yRatioCanvas:
+        typeof body.yRatioCanvas === 'number' && Number.isFinite(body.yRatioCanvas)
+          ? Number(body.yRatioCanvas)
+          : null,
       scrollY: Number(body.scrollY || 0),
       maxScroll: Number(body.maxScroll || 0),
       audioUrl: body.audioUrl ? String(body.audioUrl) : null,

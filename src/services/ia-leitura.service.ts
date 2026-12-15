@@ -3,6 +3,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
 import { sintetizarGoogleCloud, googleCloudDisponivel } from './google-cloud-tts.service';
+import { extrairPaginasEstruturadasDoPdf } from './pdf-estruturado.service';
 
 export interface PaginaRoteiroLeitura {
   pagina_real: number;
@@ -164,7 +165,110 @@ const MESES_POR_EXTENSO: Record<number, string> = {
   12: 'dezembro',
 };
 
-export function limparTextoLegislativoDeterministico(raw: string): string {
+const PALAVRA_CONTINUACAO_FIM_RE =
+  /(?<![\p{L}\p{N}])(?:de|da|do|das|dos|em|no|na|nos|nas|ao|aos|à|às|e|ou|que|com|por|para|pelo|pela|pelos|pelas|um|uma|uns|umas|o|a|os|as|sob|sobre|entre|contra|perante|mediante|conforme|segundo|após|até)\s*$/iu;
+
+function limparTrechoHorizontal(linha: string): string {
+  let txt = linha;
+
+  // Converte datas DD/MM/AAAA para extenso ("25 de novembro de 2026") ANTES de tratar barras número/ano
+  txt = txt.replace(
+    /\b(0?[1-9]|[12]\d|3[01])\s*\/\s*(0?[1-9]|1[0-2])\s*\/\s*(19\d{2}|20\d{2})\b/g,
+    (match, dStr, mStr, anoStr) => {
+      const dia = parseInt(dStr, 10);
+      const mes = MESES_POR_EXTENSO[parseInt(mStr, 10)];
+      if (!mes) return match;
+      const diaFalado = dia === 1 ? 'primeiro' : String(dia);
+      return `${diaFalado} de ${mes} de ${anoStr}`;
+    }
+  );
+
+  // Corrige números legislativos com ano ("43/2026", "1.489/2025", "02/2026") para NUNCA ler como fração ("avos")!
+  txt = txt.replace(
+    /\b(\d+(?:\.\d{3})*)\s*\/\s*(19\d{2}|20\d{2})\b/g,
+    (_match, numStr, anoStr) => {
+      const numSemZeroEsq = numStr.replace(/^0+(\d)/, '$1');
+      return `${numSemZeroEsq} de ${anoStr}`;
+    }
+  );
+
+  // Anos de 2 dígitos após termos legislativos (ex.: "Lei nº 43/26" -> "Lei nº 43 de 2026")
+  txt = txt.replace(
+    /\b((?:nº|n\.º|n°|n\.|número|lei|decreto|portaria|resolução|ata|ofício|requerimento|indicação|moção|emenda|parecer|projeto)\s+\d+(?:\.\d{3})*)\s*\/\s*(\d{2})\b/gi,
+    (_m, prefixo, ano2) => {
+      const a = parseInt(ano2, 10);
+      const anoCompleto = a <= 50 ? `20${ano2}` : `19${ano2}`;
+      return `${prefixo} de ${anoCompleto}`;
+    }
+  );
+
+  // Expansões legislativas para leitura fluida em plenário
+  txt = txt.replace(/Câmara\s+Municipal\s+de\s+Itapoá\s*[-/]\s*SC/gi, 'Câmara Municipal de Itapoá');
+  txt = txt.replace(/\bItapoá\s*[-/]\s*SC\b/gi, 'Itapoá');
+  txt = txt.replace(/\bPLO\b/g, 'Projeto de Lei Ordinária');
+  txt = txt.replace(/\bPLC\b/g, 'Projeto de Lei Complementar');
+  txt = txt.replace(/\bPDL\b/g, 'Projeto de Decreto Legislativo');
+  txt = txt.replace(/\bLOM\b/g, 'Lei Orgânica Municipal');
+
+  // "nº", "n.º", "n°", "N." antes de números (removendo zero à esquerda: "Nº 050" -> "número 50")
+  txt = txt.replace(/\b(?:nº|n\.º|n°|N\.º|N°)\s*(\d+)/gi, (_m, numStr) => {
+    return `número ${String(numStr).replace(/^0+(?=\d)/, '')}`;
+  });
+  txt = txt.replace(/\bN\.\s*(\d+)/g, (_m, numStr) => {
+    return `número ${String(numStr).replace(/^0+(?=\d)/, '')}`;
+  });
+
+  // Artigos no início de dispositivo ("Art. 1º Fica..." -> "Artigo primeiro. Fica...") e referências no meio da frase ("no art. 1º desta Lei" -> "no artigo primeiro desta Lei")
+  txt = txt.replace(
+    /(^|[\n])\s*Art\.?\s*([1-9])\s*[º°]?(?!\d)\s*[-–—.]?\s*/gi,
+    (_m, ini, d) => `${ini}Artigo ${ORDINAIS_1_A_9[d] || d}. `
+  );
+  txt = txt.replace(
+    /(^|[\n])\s*Art\.?\s*(\d+)\s*[º°]?\s*[-–—.]?\s*/gi,
+    '$1Artigo $2. '
+  );
+  txt = txt.replace(/\bArt\.?\s*([1-9])\s*[º°]?(?!\d)/gi, (_m, d) => {
+    return `artigo ${ORDINAIS_1_A_9[d] || d}`;
+  });
+  txt = txt.replace(/\bArt\.?\s*(\d+)\s*[º°]?/gi, 'artigo $1');
+
+  // Parágrafos (§ 1º..9º, §§, Par. único)
+  txt = txt.replace(/§§\s*/g, 'Parágrafos ');
+  txt = txt.replace(
+    /(^|[\n])\s*(?:§|Par\.)\s*único\s*[-–—.]?\s*/gi,
+    '$1Parágrafo único. '
+  );
+  txt = txt.replace(/§\s*único/gi, 'parágrafo único');
+  txt = txt.replace(/\bPar\.\s*único/gi, 'parágrafo único');
+  txt = txt.replace(
+    /(^|[\n])\s*§\s*([1-9])\s*[º°]?(?!\d)\s*[-–—.]?\s*/g,
+    (_m, ini, d) => `${ini}Parágrafo ${ORDINAIS_1_A_9[d] || d}. `
+  );
+  txt = txt.replace(
+    /(^|[\n])\s*§\s*(\d+)\s*[º°]?\s*[-–—.]?\s*/g,
+    '$1Parágrafo $2. '
+  );
+  txt = txt.replace(/§\s*([1-9])\s*[º°]?(?!\d)/g, (_m, d) => {
+    return `parágrafo ${ORDINAIS_1_A_9[d] || d}`;
+  });
+  txt = txt.replace(/§\s*(\d+)\s*[º°]?/g, 'parágrafo $1');
+
+  // Converte incisos romanos comuns ("I - ", "II – ", "IV — ")
+  txt = txt.replace(
+    /\b(XXX|XXIX|XXVIII|XXVII|XXVI|XXV|XXIV|XXIII|XXII|XXI|XX|XIX|XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|X|IX|VIII|VII|VI|V|IV|III|II|I)\s*[-–—]\s*/g,
+    (match, rom) => {
+      const ord = ROMANOS_ORDINAIS[rom];
+      return ord ? `${ord}: ` : match;
+    }
+  );
+
+  return txt.replace(/[ \t]{2,}/g, ' ').trim();
+}
+
+export function limparTextoLegislativoDeterministico(
+  raw: string,
+  opcoes?: { preservarLinhasEstruturadas?: boolean }
+): string {
   let txt = raw || '';
 
   // 1. Remove tags "[assinado digitalmente]", "(assinado digitalmente)" e blocos ICP-Brasil / verificador
@@ -200,7 +304,43 @@ export function limparTextoLegislativoDeterministico(raw: string): string {
   txt = txt.replace(/-{4,}/g, ' ');
   txt = txt.replace(/\.{4,}/g, ' ');
 
-  // 2. Une linhas quebradas no meio de frases pelo layout do PDF (ignorando números de página isolados no topo/base)
+  if (opcoes?.preservarLinhasEstruturadas) {
+    const linhasOriginais = txt.replace(/\r\n/g, '\n').split('\n');
+    while (linhasOriginais.length > 1 && /^\d{1,3}$/.test(linhasOriginais[0].trim())) {
+      linhasOriginais.shift();
+    }
+    while (
+      linhasOriginais.length > 1 &&
+      /^\d{1,3}$/.test(linhasOriginais[linhasOriginais.length - 1].trim())
+    ) {
+      linhasOriginais.pop();
+    }
+
+    const processadas: string[] = [];
+    for (const l of linhasOriginais) {
+      const limpa = limparTrechoHorizontal(l);
+      if (!limpa) {
+        if (processadas.length > 0 && processadas[processadas.length - 1] !== '') {
+          processadas.push('');
+        }
+        continue;
+      }
+
+      // Garante ponto final em títulos, subtítulos, metadados e linhas curtas de encerramento/assinatura
+      const jaPontuada = /[.!?:;]["”')\]}]*$/.test(limpa);
+      const terminaComContinuacao =
+        /[,\-–—/“"(\[]$/.test(limpa) || PALAVRA_CONTINUACAO_FIM_RE.test(limpa);
+      if (!jaPontuada && !terminaComContinuacao && limpa.length <= 145) {
+        processadas.push(`${limpa}.`);
+      } else {
+        processadas.push(limpa);
+      }
+    }
+
+    return processadas.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  // Modo plano para textos brutos sem estruturação prévia de parágrafos
   const linhasBrutas = txt
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -214,87 +354,19 @@ export function limparTextoLegislativoDeterministico(raw: string): string {
   ) {
     linhasBrutas.pop();
   }
-  txt = linhasBrutas.join(' ');
 
-  // 3. Converte datas DD/MM/AAAA para extenso ("25 de novembro de 2026") ANTES de tratar barras número/ano
-  txt = txt.replace(
-    /\b(0?[1-9]|[12]\d|3[01])\s*\/\s*(0?[1-9]|1[0-2])\s*\/\s*(19\d{2}|20\d{2})\b/g,
-    (match, dStr, mStr, anoStr) => {
-      const dia = parseInt(dStr, 10);
-      const mes = MESES_POR_EXTENSO[parseInt(mStr, 10)];
-      if (!mes) return match;
-      const diaFalado = dia === 1 ? 'primeiro' : String(dia);
-      return `${diaFalado} de ${mes} de ${anoStr}`;
-    }
-  );
-
-  // 4. Corrige números legislativos com ano ("43/2026", "1.489/2025", "02/2026") para NUNCA ler como fração ("avos")!
-  txt = txt.replace(
-    /\b(\d+(?:\.\d{3})*)\s*\/\s*(19\d{2}|20\d{2})\b/g,
-    (_match, numStr, anoStr) => {
-      const numSemZeroEsq = numStr.replace(/^0+(\d)/, '$1');
-      return `${numSemZeroEsq} de ${anoStr}`;
-    }
-  );
-
-  // Anos de 2 dígitos após termos legislativos (ex.: "Lei nº 43/26" -> "Lei nº 43 de 2026")
-  txt = txt.replace(
-    /\b((?:nº|n\.º|n°|n\.|número|lei|decreto|portaria|resolução|ata|ofício|requerimento|indicação|moção|emenda|parecer|projeto)\s+\d+(?:\.\d{3})*)\s*\/\s*(\d{2})\b/gi,
-    (_m, prefixo, ano2) => {
-      const a = parseInt(ano2, 10);
-      const anoCompleto = a <= 50 ? `20${ano2}` : `19${ano2}`;
-      return `${prefixo} de ${anoCompleto}`;
-    }
-  );
-
-  // 5. Expansões legislativas para leitura fluida em plenário
-  txt = txt.replace(/Câmara\s+Municipal\s+de\s+Itapoá\s*[-/]\s*SC/gi, 'Câmara Municipal de Itapoá');
-  txt = txt.replace(/\bItapoá\s*[-/]\s*SC\b/gi, 'Itapoá');
-  txt = txt.replace(/\bPLO\b/g, 'Projeto de Lei Ordinária');
-  txt = txt.replace(/\bPLC\b/g, 'Projeto de Lei Complementar');
-  txt = txt.replace(/\bPDL\b/g, 'Projeto de Decreto Legislativo');
-  txt = txt.replace(/\bLOM\b/g, 'Lei Orgânica Municipal');
-
-  // "nº", "n.º", "n°", "N." antes de números
-  txt = txt.replace(/\b(?:nº|n\.º|n°|N\.º|N°)\s*(\d+)/gi, 'número $1');
-  txt = txt.replace(/\bN\.\s*(\d+)/g, 'número $1');
-
-  // Artigos: 1º a 9º como ordinais ("Artigo primeiro"), 10+ como cardinais ("Artigo 10")
-  txt = txt.replace(/\bArt\.?\s*([1-9])\s*[º°]?(?!\d)/gi, (_m, d) => {
-    return `Artigo ${ORDINAIS_1_A_9[d] || d}`;
-  });
-  txt = txt.replace(/\bArt\.?\s*(\d+)\s*[º°]?/gi, 'Artigo $1');
-
-  // Parágrafos (§ 1º..9º, §§, Par. único)
-  txt = txt.replace(/§§\s*/g, 'Parágrafos ');
-  txt = txt.replace(/§\s*único/gi, 'Parágrafo único');
-  txt = txt.replace(/\bPar\.\s*único/gi, 'Parágrafo único');
-  txt = txt.replace(/§\s*([1-9])\s*[º°]?(?!\d)/g, (_m, d) => {
-    return `Parágrafo ${ORDINAIS_1_A_9[d] || d}`;
-  });
-  txt = txt.replace(/§\s*(\d+)\s*[º°]?/g, 'Parágrafo $1');
-
-  // Converte incisos romanos comuns ("I - ", "II – ", "IV — ")
-  txt = txt.replace(
-    /\b(XXX|XXIX|XXVIII|XXVII|XXVI|XXV|XXIV|XXIII|XXII|XXI|XX|XIX|XVIII|XVII|XVI|XV|XIV|XIII|XII|XI|X|IX|VIII|VII|VI|V|IV|III|II|I)\s*[-–—]\s*/g,
-    (match, rom) => {
-      const ord = ROMANOS_ORDINAIS[rom];
-      return ord ? `${ord}: ` : match;
-    }
-  );
-
-  txt = txt.replace(/\s{2,}/g, ' ').trim();
-  return txt;
+  return limparTrechoHorizontal(linhasBrutas.join(' '));
 }
 
-const PROMPT_SISTEMA_REVISAO_LEGISLATIVA = `Você é um revisor legislativo oficial da Câmara Municipal de Itapoá-SC preparando o texto de uma proposição legislativa para leitura em voz alta por voz sintética (TTS) em plenário.
+const PROMPT_SISTEMA_REVISAO_LEGISLATIVA = `Você é um revisor legislativo oficial de Câmara Municipal preparando o texto de uma proposição legislativa para leitura em voz alta por voz sintética (TTS) em plenário.
 
 Regras obrigatórias e rigorosas:
-1. REMOVA COMPLETAMENTE: textos tachados/riscados, cabeçalhos e rodapés repetitivos de papel timbrado, numeração de página ("Página X de Y"), linhas de assinatura e TODOS os avisos/carimbos de assinatura digital ("[assinado digitalmente]", "Documento assinado digitalmente", "ICP-Brasil", "Consulte a autenticidade", "Código verificador", URLs).
-2. TABELAS E QUADROS: nunca leia colunas soltas ou desconexas! Converta qualquer tabela (como quadros de dotações orçamentárias, tabelas de cargos/vencimentos, cronogramas ou demonstrativos) em prosa corrida, clara e natural para quem está apenas ouvindo, associando o nome de cada coluna ao seu respectivo valor em cada linha.
-3. NÚMEROS E BARRAS (PROIBIDO DEIXAR FRAÇÃO): JAMAIS deixe "43/2026" ou "1.489/2025" com barra "/", pois o leitor lê como fração ("avos"). Escreva sempre "quarenta e três de dois mil e vinte e seis" (ou "43 de 2026").
-4. VALORES, DATAS E DISPOSITIVOS LEGAIS: escreva valores monetários (R$ 15.000,00 -> quinze mil reais), porcentagens, datas, artigos (Art. 1º -> Artigo primeiro; Art. 10 -> Artigo dez), parágrafos (§ 1º -> Parágrafo primeiro) e incisos romanos (I - -> Inciso primeiro:) de forma fluida para leitura em voz alta.
-5. FIDELIDADE JURÍDICA: não resuma, não omita o mérito do texto e não adicione comentários como "Aqui está o texto:". Retorne exclusivamente o texto pronto para leitura.`;
+1. REMOVA COMPLETAMENTE: textos tachados/riscados, cabeçalhos e rodapés repetitivos de papel timbrado (ex.: "ESTADO DE...", nome da Câmara no timbre, endereço, telefone, e-mail), numeração de página ("Página X de Y"), traços de assinatura e TODOS os avisos/carimbos de assinatura digital ("[assinado digitalmente]", "Documento assinado digitalmente", "ICP-Brasil", "Consulte a autenticidade", "Código verificador", URLs).
+2. PONTO FINAL E QUEBRA DE LINHA EM TÍTULOS, SUBTÍTULOS E FECHOS (OBRIGATÓRIO PARA PAUSA NA VOZ): Todo título, subtítulo, número de proposição/protocolo, linha de autoria/relatoria, subtítulo de seção (ex.: "INDICAÇÃO número 19 de 2026.", "CM número 142 de 2026.", "AUTOR: Vereador...", "COMISSÃO DE JUSTIÇA E REDAÇÃO.", "Parecer número 104 de 2026.", "JUSTIFICATIVA.", "REDAÇÃO FINAL.") e cada linha de local/data/assinatura ao final (ex.: "PAÇO MUNICIPAL...", "SALA DAS SESSÕES...", "AOS 11 DIAS DO MÊS DE...", nome do vereador e cargo/partido) DEVE ficar em sua própria linha ("\\n") e terminar OBRIGATORIAMENTE com PONTO FINAL ("."), para que a leitura faça pausa clara e NUNCA emende o título ou fecho com a frase seguinte.
+3. TABELAS E QUADROS: nunca leia colunas soltas ou desconexas! Converta qualquer tabela (como quadros de dotações orçamentárias, tabelas de cargos/vencimentos, cronogramas ou demonstrativos) em prosa corrida, clara e natural para quem está apenas ouvindo, associando o nome de cada coluna ao seu respectivo valor em cada linha.
+4. NÚMEROS E BARRAS (PROIBIDO DEIXAR FRAÇÃO): JAMAIS deixe "43/2026" ou "1.489/2025" com barra "/", pois o leitor lê como fração ("avos"). Escreva sempre "43 de 2026" (ou por extenso).
+5. VALORES, DATAS E DISPOSITIVOS LEGAIS: escreva valores monetários (R$ 15.000,00 -> quinze mil reais), porcentagens, datas, artigos (Art. 1º -> Artigo primeiro; Art. 10 -> Artigo 10), parágrafos (§ 1º -> Parágrafo primeiro) e incisos romanos (I - -> Primeiro:) de forma fluida para leitura em voz alta.
+6. FIDELIDADE JURÍDICA: separe os parágrafos com quebra de linha ("\\n\\n"), não resuma, não omita o mérito do texto e não adicione comentários como "Aqui está o texto:". Retorne exclusivamente o texto pronto para leitura.`;
 
 const MODELOS_GEMINI_PREFERENCIA = [
   'gemini-flash-lite-latest',
@@ -351,7 +423,9 @@ export async function revisarPaginaComIA(
   textoOriginal: string,
   opcoes?: { openaiKey?: string; geminiKey?: string } | string
 ): Promise<string> {
-  const baseLimpa = limparTextoLegislativoDeterministico(textoOriginal);
+  const baseLimpa = limparTextoLegislativoDeterministico(textoOriginal, {
+    preservarLinhasEstruturadas: textoOriginal.includes('\n'),
+  });
   if (!baseLimpa) return '';
 
   const openaiKey =
@@ -383,7 +457,9 @@ export async function revisarPaginaComIA(
       if (data) {
         const txtIa = extrairTextoRespostaGemini(data);
         if (txtIa) {
-          return limparTextoLegislativoDeterministico(txtIa);
+          return limparTextoLegislativoDeterministico(txtIa, {
+            preservarLinhasEstruturadas: true,
+          });
         }
       }
     } catch (err) {
@@ -416,7 +492,9 @@ export async function revisarPaginaComIA(
           data.choices?.[0]?.message?.content || ''
         ).trim();
         if (respostaIA) {
-          return limparTextoLegislativoDeterministico(respostaIA);
+          return limparTextoLegislativoDeterministico(respostaIA, {
+            preservarLinhasEstruturadas: true,
+          });
         }
       }
     } catch (err) {
@@ -503,7 +581,9 @@ Se uma página contiver exclusivamente assinaturas digitais ou carimbos sem cont
               if (item && typeof item.pagina_real === 'number') {
                 mapaPorPagina.set(
                   item.pagina_real,
-                  limparTextoLegislativoDeterministico(String(item.texto || ''))
+                  limparTextoLegislativoDeterministico(String(item.texto || ''), {
+                    preservarLinhasEstruturadas: true,
+                  })
                 );
               }
             }
@@ -543,7 +623,9 @@ Se uma página contiver exclusivamente assinaturas digitais ou carimbos sem cont
     } else {
       const novoTexto = temAlgumaChave
         ? await revisarPaginaComIA(p.texto, { geminiKey, openaiKey })
-        : limparTextoLegislativoDeterministico(p.texto);
+        : limparTextoLegislativoDeterministico(p.texto, {
+            preservarLinhasEstruturadas: p.texto.includes('\n'),
+          });
       revisadas.push({
         ...p,
         texto: novoTexto,
@@ -561,8 +643,34 @@ export async function extrairPaginasDoPdfLocal(
   const relPath = pdfUrl.replace(/^\/api\/arquivos\//, 'uploads/').replace(/^\//, '');
   const fullPath = path.join(process.cwd(), 'public', relPath);
   const buf = await fs.readFile(fullPath);
+  const uint8 = new Uint8Array(buf);
 
-  const extraido = await extractText(new Uint8Array(buf), { mergePages: false });
+  try {
+    const estruturadas = await extrairPaginasEstruturadasDoPdf(uint8);
+    if (estruturadas.length > 0) {
+      return estruturadas.map((pag, idx) => {
+        const limpo = limparTextoLegislativoDeterministico(
+          pag.textoEstruturado,
+          { preservarLinhasEstruturadas: true }
+        );
+        const pareceSoAssinatura =
+          limpo.length < 45 &&
+          /assinado|documento|verificador|autenticidade|icp-brasil/i.test(
+            pag.textoBruto
+          );
+        return {
+          pagina_real: idx + 1,
+          texto: limpo || pag.textoBruto.trim(),
+          pular: pareceSoAssinatura,
+          audio_url: null,
+        };
+      });
+    }
+  } catch (err) {
+    console.warn('Fallback para extractText simples no PDF:', err);
+  }
+
+  const extraido = await extractText(uint8, { mergePages: false });
   const paginasTextos: string[] = Array.isArray(extraido.text)
     ? extraido.text
     : [String(extraido.text || '')];
@@ -588,6 +696,8 @@ interface BlocoTextoTts {
 
 function dividirTextoEmBlocosComOffset(texto: string, maxLen = 165): BlocoTextoTts[] {
   const sentencas = texto
+    .replace(/\r\n/g, '\n')
+    .replace(/\n+/g, '|SPLIT|')
     .replace(/([.!?;:])\s+/g, '$1|SPLIT|')
     .split('|SPLIT|')
     .map((s) => s.trim())
@@ -691,7 +801,7 @@ export async function gerarAudioTtsPagina(params: {
 
   const hash = crypto
     .createHash('md5')
-    .update(`${textoLimpo}|${tagVoz}|${usarGcloud ? SPEAKING_RATE_GCLOUD : ''}`)
+    .update(`v2|${textoLimpo}|${tagVoz}|${usarGcloud ? SPEAKING_RATE_GCLOUD : ''}`)
     .digest('hex')
     .slice(0, 10);
 

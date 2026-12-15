@@ -148,14 +148,30 @@ function montarTrechosSsml(texto: string, limiteBytes = 4200): TrechoSsml[] {
 
   const re = /\S+/g;
   let m: RegExpExecArray | null;
+  let fimPalavraAnterior = 0;
+  let palavraAnterior = '';
   while ((m = re.exec(texto))) {
+    let pausaSsml = '';
+    if (palavraAnterior) {
+      const espacoEntre = texto.slice(fimPalavraAnterior, m.index);
+      if (espacoEntre.includes('\n')) {
+        const jaTemPontuacao = /[.!?:;]["”')\]}]*$/.test(palavraAnterior);
+        pausaSsml = jaTemPontuacao
+          ? '<break time="240ms"/>'
+          : '<break time="450ms"/>';
+      }
+    }
     const nome = `w${n++}`;
-    const pedaco = `<mark name="${nome}"/>${escaparXml(m[0])} `;
-    const fimDeFrase = /[.!?;:]$/.test(m[0]);
+    const pedaco = `${pausaSsml}<mark name="${nome}"/>${escaparXml(m[0])} `;
+    const fimDeFrase =
+      /[.!?;:]["”')\]}]*$/.test(m[0]) ||
+      (fimPalavraAnterior > 0 && texto.slice(fimPalavraAnterior, m.index).includes('\n'));
     // Fecha o trecho antes de estourar o limite de bytes da API (5000)
     if (Buffer.byteLength(corpo + pedaco) > limiteBytes - 20) fechar();
     corpo += pedaco;
     marcas.set(nome, m.index);
+    fimPalavraAnterior = m.index + m[0].length;
+    palavraAnterior = m[0];
     if (fimDeFrase && Buffer.byteLength(corpo) > limiteBytes * 0.8) fechar();
   }
   fechar();

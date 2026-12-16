@@ -266,10 +266,22 @@ export default function EleicaoMesaControlePage() {
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm shadow-lg shadow-amber-400/20 transition-all"
+                title="Abre o Telão OBS 16:9 com quadro fixo permanente para sobrepor a câmera do Plenário"
               >
                 <Tv className="w-5 h-5" />
-                <span>Abrir Telão / OBS ao Vivo</span>
+                <span>Abrir Telão / OBS (c/ Câmera 16:9)</span>
                 <ExternalLink className="w-4 h-4" />
+              </a>
+
+              <a
+                href="/eleicao-mesa/telao?camera=vazado"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-2xl bg-white/10 hover:bg-white/20 text-amber-200 border border-amber-300/30 text-xs sm:text-sm font-bold transition-all"
+                title="Abre o Telão com janela 16:9 transparente (vazado) caso queira deixar a câmera por trás da Fonte de Navegador no OBS"
+              >
+                <span>Telão OBS Vazado</span>
+                <ExternalLink className="w-3.5 h-3.5" />
               </a>
 
               <button

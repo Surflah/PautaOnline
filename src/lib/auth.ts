@@ -3,19 +3,31 @@ import { prisma } from './prisma';
 import {
   createSessionToken,
   verifySessionToken,
+  verifyPortalSsoToken,
+  PORTAL_SSO_COOKIE_NAME,
   SESSION_COOKIE_NAME,
   SessionPayload,
 } from './jwt';
 import { CamaraId, normalizarCamaraId } from '@/core/tenants';
 
-export { createSessionToken, verifySessionToken, SESSION_COOKIE_NAME };
+export {
+  createSessionToken,
+  verifySessionToken,
+  verifyPortalSsoToken,
+  PORTAL_SSO_COOKIE_NAME,
+  SESSION_COOKIE_NAME,
+};
 export type { SessionPayload };
 
 export async function getSessionUser(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  if (!token) return null;
-  return await verifySessionToken(token);
+  if (token) {
+    const s = await verifySessionToken(token);
+    if (s) return s;
+  }
+  const sso = cookieStore.get(PORTAL_SSO_COOKIE_NAME)?.value;
+  return sso ? await verifyPortalSsoToken(sso) : null;
 }
 
 export async function getSessionCamaraId(): Promise<CamaraId> {

@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { verifySessionToken, SESSION_COOKIE_NAME } from './lib/jwt';
+import {
+  verifySessionToken,
+  verifyPortalSsoToken,
+  PORTAL_SSO_COOKIE_NAME,
+  SESSION_COOKIE_NAME,
+} from './lib/jwt';
 import { CAMARA_COOKIE_UI, getTenantBranding, normalizarCamaraId } from './core/tenants';
 
 const PUBLIC_PATHS = [
@@ -30,7 +35,14 @@ export async function middleware(req: NextRequest) {
   }
 
   const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
-  const session = token ? await verifySessionToken(token) : null;
+  let session = token ? await verifySessionToken(token) : null;
+  let isPortalViewer = false;
+
+  if (!session) {
+    const ssoToken = req.cookies.get(PORTAL_SSO_COOKIE_NAME)?.value;
+    session = ssoToken ? await verifyPortalSsoToken(ssoToken) : null;
+    isPortalViewer = Boolean(session);
+  }
 
   if (!session) {
     if (pathname.startsWith('/api/')) {
@@ -38,6 +50,22 @@ export async function middleware(req: NextRequest) {
     }
     const loginUrl = new URL('/login', req.url);
     return NextResponse.redirect(loginUrl);
+  }
+
+  if (
+    isPortalViewer &&
+    !pathname.startsWith('/api/auth/') &&
+    req.method !== 'GET' &&
+    req.method !== 'HEAD' &&
+    req.method !== 'OPTIONS'
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          'Acesso em modo somente visualização (Portal Central). Alterações desabilitadas.',
+      },
+      { status: 403 }
+    );
   }
 
   const camaraId = normalizarCamaraId(session.camaraId);

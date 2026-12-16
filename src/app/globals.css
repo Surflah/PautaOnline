@@ -5,6 +5,7 @@
     --navy-900: #0a2540;
     --navy-800: #003366;
     --royal-600: #2563eb;
+    view-transition-name: none;
   }
 
   body {
@@ -26,6 +27,54 @@ dialog:modal {
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+/* View Transitions para reordenação animada de chapas e sorteio da Eleição da Mesa */
+::view-transition {
+  pointer-events: none;
+}
+
+.eleicao-sort-item {
+  view-transition-class: eleicao-card;
+}
+
+::view-transition-group(.eleicao-card) {
+  animation-duration: 0.45s;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+/* Barra de progresso acessível (<progress>) para o placar ao vivo da Eleição da Mesa */
+progress.eleicao-progress {
+  appearance: none;
+  border: 0 solid;
+  border-radius: 9999px;
+  overflow: clip;
+  background: var(--progress-bar-track, rgb(255 255 255 / 0.12));
+  display: block;
+}
+
+progress.eleicao-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.eleicao-progress::-webkit-progress-value {
+  background: var(--progress-bar-fill, #3b82f6);
+  border-radius: 9999px;
+  transition: inline-size 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+progress.eleicao-progress::-moz-progress-bar {
+  background: var(--progress-bar-fill, #3b82f6);
+  border-radius: 9999px;
+  transition: inline-size 0.5s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media print {

@@ -13,6 +13,7 @@ import {
   Mic2,
   LogOut,
   Sparkles,
+  Crown,
 } from 'lucide-react';
 
 export function NavbarInstitucional({
@@ -37,13 +38,14 @@ export function NavbarInstitucional({
   }
 
   const navItems = [
-    { href: '/', label: 'Painel Inicial', icon: LayoutDashboard, saplOnly: false },
-    { href: '/sessoes', label: 'Sessões & Pauta', icon: FileSpreadsheet, saplOnly: false },
-    { href: '/sessoes/montar-sapl', label: 'Montar do SAPL', icon: Sparkles, saplOnly: true },
-    { href: '/vereadores', label: 'Vereadores & IA', icon: Users, saplOnly: false },
-    { href: '/sessoes?modo=deliberar', label: 'Deliberação', icon: CheckCircle2, saplOnly: false },
-    { href: '/palavra-livre', label: 'Espaço Regimental', icon: Mic2, saplOnly: false },
-  ].filter((item) => !item.saplOnly || branding.temSapl);
+    { href: '/', label: 'Painel Inicial', icon: LayoutDashboard, saplOnly: false, eleicaoOnly: false },
+    { href: '/sessoes', label: 'Sessões & Pauta', icon: FileSpreadsheet, saplOnly: false, eleicaoOnly: false },
+    { href: '/sessoes/montar-sapl', label: 'Montar do SAPL', icon: Sparkles, saplOnly: true, eleicaoOnly: false },
+    { href: '/eleicao-mesa', label: 'Eleição da Mesa', icon: Crown, saplOnly: false, eleicaoOnly: true },
+    { href: '/vereadores', label: 'Vereadores & IA', icon: Users, saplOnly: false, eleicaoOnly: false },
+    { href: '/sessoes?modo=deliberar', label: 'Deliberação', icon: CheckCircle2, saplOnly: false, eleicaoOnly: false },
+    { href: '/palavra-livre', label: 'Espaço Regimental', icon: Mic2, saplOnly: false, eleicaoOnly: false },
+  ].filter((item) => (!item.saplOnly || branding.temSapl) && (!item.eleicaoOnly || branding.temEleicaoMesa));
 
   const isQuatroMarcos = branding.camaraId === 'quatro-marcos';
 

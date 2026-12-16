@@ -142,3 +142,14 @@ model AuditLog {
 
   @@index([camaraId])
 }
+
+model EleicaoMesa {
+  id         Int      @id @default(autoincrement())
+  camaraId   String   @unique @default("itapoa")
+  titulo     String   @default("Eleição da Mesa Diretora")
+  bienio     String   @default("2027–2028")
+  escrutinio Int      @default(1)
+  fase       String   @default("preparacao") // preparacao | sorteio | votacao | resultado
+  estadoJson String   @default("{}")
+  updatedAt  DateTime @updatedAt
+}

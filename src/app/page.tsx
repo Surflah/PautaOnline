@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Volume2,
   PlusCircle,
+  Crown,
 } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
@@ -96,6 +97,16 @@ export default async function DashboardPage() {
       cor: 'from-slate-700 to-slate-900',
       badge: `${totalVereadores} ativos`,
       visivel: true,
+    },
+    {
+      titulo: 'Eleição da Mesa Diretora (Ao Vivo)',
+      descricao:
+        'Sorteio da ordem de votação a partir da chamada alfabética (Art. 21 § 5º), voto aberto por chapa, classificação automática dos mais votados e Telão.',
+      href: '/eleicao-mesa',
+      icone: Crown,
+      cor: 'from-amber-500 to-yellow-600',
+      badge: 'Mesa Diretora',
+      visivel: branding.temEleicaoMesa,
     },
     {
       titulo: 'Painel Pro de Leitura & Teleprompter IA',

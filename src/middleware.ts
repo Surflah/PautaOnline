@@ -21,7 +21,9 @@ export async function middleware(req: NextRequest) {
     pathname.startsWith('/uploads') ||
     pathname.startsWith('/api/arquivos') ||
     pathname.endsWith('/telao-leitura') ||
+    pathname.startsWith('/eleicao-mesa/telao') ||
     (pathname.endsWith('/leitura-sync') && req.method === 'GET') ||
+    (pathname === '/api/eleicao-mesa/telao' && req.method === 'GET') ||
     PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p))
   ) {
     return NextResponse.next();
@@ -52,6 +54,19 @@ export async function middleware(req: NextRequest) {
       );
     }
     return NextResponse.redirect(new URL('/sessoes', req.url));
+  }
+
+  if (
+    !branding.temEleicaoMesa &&
+    (pathname.startsWith('/eleicao-mesa') || pathname.startsWith('/api/eleicao-mesa'))
+  ) {
+    if (pathname.startsWith('/api/')) {
+      return NextResponse.json(
+        { error: 'Painel não habilitado para este acesso.' },
+        { status: 403 }
+      );
+    }
+    return NextResponse.redirect(new URL('/', req.url));
   }
 
   const res = NextResponse.next();

@@ -11,6 +11,7 @@ export interface TenantBranding {
   brasaoUrl: string;
   logoHorizontalUrl: string;
   temSapl: boolean;
+  temEleicaoMesa: boolean;
 }
 
 export const TENANTS_MAP: Record<CamaraId, TenantBranding> = {
@@ -23,6 +24,7 @@ export const TENANTS_MAP: Record<CamaraId, TenantBranding> = {
     brasaoUrl: '/logo.png',
     logoHorizontalUrl: '/logo.png',
     temSapl: true,
+    temEleicaoMesa: true,
   },
   'quatro-marcos': {
     camaraId: 'quatro-marcos',
@@ -33,6 +35,7 @@ export const TENANTS_MAP: Record<CamaraId, TenantBranding> = {
     brasaoUrl: '/brasao-quatro-marcos.png',
     logoHorizontalUrl: '/logo-quatro-marcos.png',
     temSapl: false,
+    temEleicaoMesa: false,
   },
 };
 
